@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo Map Frames</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%93%8D%3C/text%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #15171a; --panel: #1e2125; --line: #33383e; --text: #e8e6e1;
+    --muted: #9a9fa6; --accent: #5ec2b7; --warn: #e0a458; --pin: #e4572e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.45 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+  button, select, input[type=text] { font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; }
+  button, select { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: #0d1f1d; border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .4; cursor: default; }
+  .hidden { display: none !important; }
+
+  /* ---------- Controller ---------- */
+  #controller { display: flex; flex-direction: column; height: 100%; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 20px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  .bar h1 { font-size: 18px; margin: 0 12px 0 0; font-weight: 600; }
+  .bar .spacer { flex: 1; }
+  .bar label { color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .status { padding: 10px 20px; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 42px; }
+  .status b { color: var(--text); font-weight: 600; }
+  #grid { flex: 1; overflow: auto; padding: 20px; display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; align-content: start; }
+  .thumb { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden;
+    border: 2px solid transparent; cursor: pointer; background: #000; padding: 0; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb.current { border-color: var(--accent); }
+  .thumb .tag { position: absolute; left: 6px; bottom: 6px; font-size: 12px; padding: 2px 8px;
+    border-radius: 10px; background: rgba(0,0,0,.72); }
+  .thumb .tag.gps { color: var(--accent); }
+  .thumb .tag.nogps { color: var(--warn); }
+  .empty { grid-column: 1 / -1; max-width: 520px; margin: 60px auto; text-align: center; color: var(--muted); }
+  .empty p { margin: 8px 0; }
+
+  /* ---------- Map setup overlay ---------- */
+  #setup { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: flex; flex-direction: column; }
+  #setup .body { flex: 1; display: flex; min-height: 0; }
+  #stageArea { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px;
+    min-width: 0; background: #0f1113; }
+  #setStage { position: relative; aspect-ratio: var(--ar, 1.5);
+    width: min(100%, calc((100vh - 130px) * var(--ar, 1.5))); cursor: crosshair; }
+  #setStage img { width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; }
+  #noMapMsg { color: var(--muted); max-width: 420px; text-align: center; }
+  .mk { position: absolute; transform: translate(-50%, -50%); pointer-events: none; }
+  .mk.ref { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--accent);
+    background: rgba(13,31,29,.78); color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+  .mk.pend { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--warn);
+    box-shadow: 0 0 0 4px rgba(224,164,88,.25); }
+  .mk.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 1.5px solid #fff; }
+  aside { width: 350px; overflow: auto; border-left: 1px solid var(--line); background: var(--panel);
+    padding: 18px; display: flex; flex-direction: column; gap: 22px; }
+  aside section { display: flex; flex-direction: column; gap: 10px; }
+  aside h2 { font-size: 15px; margin: 0; }
+  aside p { margin: 0; color: var(--muted); font-size: 14px; }
+  aside input[type=text] { width: 100%; }
+  .refphoto { display: flex; gap: 8px; align-items: center; }
+  .refphoto .mid { flex: 1; min-width: 0; text-align: center; }
+  .refphoto img { max-width: 100%; max-height: 110px; border-radius: 4px; display: block; margin: 0 auto 4px; }
+  .refphoto span { font-size: 13px; color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .refphoto button { padding: 8px 12px; }
+  .ptrow { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .ptrow .n { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--accent); font-size: 12px;
+    display: flex; align-items: center; justify-content: center; flex: none; }
+  .ptrow .c { flex: 1; color: var(--muted); }
+  .ptrow button { padding: 4px 10px; font-size: 13px; }
+  #calStatus.ok { color: var(--accent); }
+  #calStatus.bad { color: var(--warn); }
+  @media (max-width: 800px) {
+    #setup .body { flex-direction: column; }
+    aside { width: 100%; border-left: 0; border-top: 1px solid var(--line); max-height: 50%; }
+  }
+
+  /* ---------- Photo display ---------- */
+  #photo { position: fixed; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; }
+  #photo .layer { position: absolute; inset: 0; background: #000 center / contain no-repeat; opacity: 0;
+    image-orientation: from-image; }
+  #photo .cap { z-index: 5; }
+  input[type=range] { accent-color: var(--accent); width: 140px; }
+  #fadeVal { min-width: 64px; color: var(--text); }
+  #photo .cap { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 22px; color: #ddd;
+    background: linear-gradient(transparent, rgba(0,0,0,.7)); opacity: 0; transition: opacity .3s; }
+  #photo:hover .cap { opacity: 1; }
+  #photo .hint { color: #777; text-align: center; padding: 20px; }
+
+  /* ---------- Map display ---------- */
+  #mapwrap { position: fixed; inset: 0; background: #0f1113; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: var(--ar, 1.5); width: min(100vw, calc(100vh * var(--ar, 1.5))); }
+  #mapImg { width: 100%; height: 100%; display: block; }
+  .holder { position: absolute; width: 0; height: 0; transition: left 1.4s ease-in-out, top 1.4s ease-in-out; }
+  .pin { position: absolute; left: -13px; top: -31px; width: 26px; height: 26px; background: var(--c, #c8431f);
+    border: 3px solid #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .pin::after { content: ""; position: absolute; width: 8px; height: 8px; background: #fff; border-radius: 50%; top: 6px; left: 6px; }
+  #mapcap { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap;
+    gap: 10px 16px; justify-content: center; pointer-events: none; }
+  #mapcap:empty { display: none; }
+  .pnl { background: var(--c, #2a2e33); color: #fff; padding: 10px 16px; border-radius: 10px;
+    font-size: 15px; line-height: 1.35; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+  .pnl.plain { background: rgba(21,23,26,.88); white-space: nowrap; }
+  .pnl.info { min-width: 240px; max-width: 360px; }
+  .pnl .when { display: flex; gap: 14px; align-items: baseline; }
+  .pnl .t { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pnl .where { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .pnl .file { font-size: 13px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* photo pin: round thumbnail with a pointer, used when several photo displays are open */
+  .ppin { position: absolute; left: -28px; top: -66px; width: 56px; height: 56px; padding: 4px; border-radius: 50%;
+    background: var(--c, #c8431f); filter: drop-shadow(0 3px 5px rgba(0,0,0,.5)); }
+  .ppin .ph { width: 100%; height: 100%; border-radius: 50%; background: #3a3028 center / cover no-repeat;
+    filter: sepia(1) contrast(1.05); }
+  .ppin::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -8px; margin-top: -3px;
+    width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent;
+    border-top: 13px solid var(--c, #c8431f); }
+  #stage:not(.multi) .ppin { display: none; }
+  #stage.multi .pin { display: none; }
+  .thumb .badge { position: absolute; left: 8px; top: 8px; width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid #fff; }
+  #dots .mk.dot { background: #fff; border: 1.5px solid rgba(0,0,0,.6); }
+  #photo .sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 10px; vertical-align: -1px; }
+  @media (prefers-reduced-motion: reduce) { .holder { transition: none; } }
+</style>
+</head>
+<body>
+
+<!-- ================= Controller ================= -->
+<div id="controller" class="hidden">
+  <div class="bar">
+    <h1>Photo Map Frames</h1>
+    <button class="primary" id="pick">Choose photos</button>
+    <button id="pickFolder">Choose folder</button>
+    <input id="fileInput" type="file" accept="image/*" multiple class="hidden">
+    <input id="folderInput" type="file" accept="image/*" webkitdirectory multiple class="hidden">
+    <button id="setupBtn">Set up map</button>
+    <span class="spacer"></span>
+    <button id="openPhoto">Open photo display</button>
+    <button id="openMap">Open map display</button>
+  </div>
+  <div class="bar">
+    <button id="prev" disabled aria-label="Previous photo">Previous</button>
+    <button id="play" disabled>Play slideshow</button>
+    <button id="next" disabled aria-label="Next photo">Next</button>
+    <label>Change every
+      <select id="interval">
+        <option value="5">5 seconds</option>
+        <option value="10" selected>10 seconds</option>
+        <option value="30">30 seconds</option>
+        <option value="60">1 minute</option>
+        <option value="300">5 minutes</option>
+      </select>
+    </label>
+    <label title="Photos taken close together fade quickly. Photos taken weeks or months apart fade slowly. This sets the slowest fade.">Fade length
+      <input type="range" id="fade" min="0" max="12" step="0.5" value="6" aria-describedby="fadeVal">
+      <span id="fadeVal"></span>
+    </label>
+    <label><input type="checkbox" id="shuffle"> Shuffle</label>
+    <label><input type="checkbox" id="skipNoGps"> Skip photos without location</label>
+  </div>
+  <div class="status" id="status"></div>
+  <div id="grid"></div>
+</div>
+
+<!-- ================= Map setup (controller only) ================= -->
+<div id="setup" class="hidden">
+  <div class="bar">
+    <h1>Set up your map</h1>
+    <span class="spacer"></span>
+    <button class="primary" id="setupDone">Done</button>
+  </div>
+  <div class="body">
+    <div id="stageArea">
+      <div id="noMapMsg">Choose a map image to begin. Any picture works: a screenshot, a drawing or a scan, as long as north is at the top.</div>
+      <div id="setStage" class="hidden"><img id="setImg" alt="Your map"></div>
+    </div>
+    <aside>
+      <section>
+        <h2>1. Map image</h2>
+        <button id="chooseMap">Choose map image</button>
+        <input id="mapInput" type="file" accept="image/*" class="hidden">
+        <p>Choosing a new image clears your reference points.</p>
+      </section>
+      <section>
+        <h2>2. Add reference points</h2>
+        <p>Click a spot on the map whose location you know. Add at least two, as far apart as you can.</p>
+        <div class="refphoto" id="refPhoto">
+          <button id="rpPrev" aria-label="Previous photo with location">&lsaquo;</button>
+          <div class="mid"><img id="rpImg" alt=""><span id="rpName"></span></div>
+          <button id="rpNext" aria-label="Next photo with location">&rsaquo;</button>
+        </div>
+        <button id="usePhoto">Use this photo’s location</button>
+        <input type="text" id="coords" placeholder="Latitude, longitude (48.8584, 2.2945)" aria-label="Latitude and longitude">
+        <p id="pendHint"></p>
+        <button class="primary" id="addPoint" disabled>Add reference point</button>
+        <div id="ptList"></div>
+      </section>
+      <section>
+        <h2>3. Map type</h2>
+        <select id="proj" aria-label="Map type">
+          <option value="mercator">Online map screenshot</option>
+          <option value="flat">Drawing or scan</option>
+        </select>
+        <p id="projHint"></p>
+      </section>
+      <p id="calStatus"></p>
+    </aside>
+  </div>
+</div>
+
+<!-- ================= Photo display ================= -->
+<div id="photo" class="hidden">
+  <div class="hint" id="photoHint">Waiting for photos from the control window…</div>
+  <div class="layer" id="layerA"></div>
+  <div class="layer" id="layerB"></div>
+  <div class="cap" id="photoCap"></div>
+</div>
+
+<!-- ================= Map display ================= -->
+<div id="mapwrap" class="hidden">
+  <div id="stage" class="hidden">
+    <img id="mapImg" alt="Map">
+    <div id="dots"></div>
+  </div>
+  <div id="mapcap"><div class="pnl plain">Waiting for the control window…</div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
+<script>
+(function () {
+  const mode = new URLSearchParams(location.search).get('mode') || 'controller';
+  const slot = Number(new URLSearchParams(location.search).get('slot')) || 1;
+  const $ = id => document.getElementById(id);
+  const SLOT_COLORS = ['#c8431f', '#1a7f77', '#3763c9', '#9444a8'];   // one color per photo display
+  const colorFor = n => SLOT_COLORS[(((n || 1) - 1) % SLOT_COLORS.length + SLOT_COLORS.length) % SLOT_COLORS.length];
+  $(mode === 'controller' ? 'controller' : mode === 'photo' ? 'photo' : 'mapwrap').classList.remove('hidden');
+
+  /* Shared by both display windows: F or double-click for full screen, arrows and space drive the control window */
+  function displayCommon() {
+    const toggleFs = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    const send = msg => { if (window.opener) window.opener.postMessage(msg, '*'); };
+    document.addEventListener('dblclick', toggleFs);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'f' || e.key === 'F') toggleFs();
+      if (e.key === 'ArrowRight') send({ type: 'nav', delta: 1 });
+      if (e.key === 'ArrowLeft') send({ type: 'nav', delta: -1 });
+      if (e.key === ' ') { e.preventDefault(); send({ type: 'toggle' }); }
+    });
+    window.addEventListener('beforeunload', () => send({ type: 'closed', mode, slot }));
+    send({ type: 'ready', mode, slot });
+  }
+
+  /* ===================== PHOTO DISPLAY ===================== */
+  if (mode === 'photo') {
+    document.title = 'Photo display ' + slot;
+    displayCommon();
+    let files = [], urls = {}, cur = -1, top = -1, token = 0, doneTimer = null;
+    const layers = [$('layerA'), $('layerB')];
+
+    /* The new photo fades in on top of the old one. Both layers are full-screen and opaque black behind
+       the picture, so photos with different shapes dissolve cleanly. */
+    async function present(i, ms) {
+      urls[i] = urls[i] || URL.createObjectURL(files[i]);
+      const my = ++token;
+      try { const im = new Image(); im.src = urls[i]; await im.decode(); } catch (err) { /* show it anyway */ }
+      if (my !== token) return;
+      clearTimeout(doneTimer);
+      $('photoHint').classList.add('hidden');
+      const old = top >= 0 ? layers[top] : null;
+      top = top === 0 ? 1 : 0;
+      const nu = layers[top];
+      if (old) { old.style.transition = 'none'; old.style.opacity = '1'; old.style.zIndex = '1'; }
+      nu.style.transition = 'none'; nu.style.opacity = '0'; nu.style.zIndex = '2';
+      nu.style.backgroundImage = 'url("' + urls[i] + '")';
+      void nu.offsetWidth;
+      if (!old || !(ms > 0)) {
+        nu.style.opacity = '1';
+        if (old) old.style.opacity = '0';
+      } else {
+        nu.style.transition = 'opacity ' + ms + 'ms ease-in-out';
+        nu.style.opacity = '1';
+        doneTimer = setTimeout(() => { old.style.opacity = '0'; }, ms + 50);
+      }
+    }
+    window.addEventListener('message', e => {
+      const m = e.data || {};
+      if (m.type === 'files') {
+        Object.values(urls).forEach(URL.revokeObjectURL);
+        urls = {}; files = m.files; cur = -1;
+      } else if (m.type === 'show') {
+        const f = files[m.index];
+        if (!f || m.index === cur) return;
+        cur = m.index;
+        present(m.index, m.duration || 0);
+        const capEl = $('photoCap'), sw = document.createElement('span');
+        sw.className = 'sw'; sw.style.background = colorFor(slot);
+        capEl.textContent = ''; capEl.append(sw, f.name);
+      }
+    });
+  }
+
+  /* ===================== MAP DISPLAY ===================== */
+  else if (mode === 'map') {
+    document.title = 'Map display';
+    displayCommon();
+    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap');
+    let pins = [], calibrated = false;
+    const holders = {};   // photo display number -> { el, placed }
+
+    function ensureHolder(n) {
+      if (!holders[n]) {
+        const el = document.createElement('div');
+        el.className = 'holder hidden';
+        el.innerHTML = '<div class="pin"></div><div class="ppin"><div class="ph"></div></div>';
+        stage.appendChild(el);
+        holders[n] = { el, placed: false };
+      }
+      return holders[n];
+    }
+    function panel(cls, text) {
+      const d = document.createElement('div'); d.className = 'pnl ' + cls; d.textContent = text; return d;
+    }
+    function line(tag, cls, text) {
+      const e = document.createElement(tag); e.className = cls; e.textContent = text; return e;
+    }
+    function message(text) { cap.textContent = ''; cap.appendChild(panel('plain', text)); }
+    function showEntries(m) {
+      stage.classList.toggle('multi', !!m.multi);
+      cap.textContent = '';
+      const keep = new Set();
+      m.entries.forEach(en => {
+        keep.add(String(en.slot));
+        const color = colorFor(en.slot), h = ensureHolder(en.slot), p = pins[en.index];
+        h.el.style.setProperty('--c', color);
+        let where;
+        if (!p || !p.on) {
+          h.el.classList.add('hidden'); h.placed = false;
+          where = !en.hasGps ? 'No location data' : !calibrated ? 'Map not set up yet' : 'Outside the map area';
+        } else {
+          h.el.classList.remove('hidden');
+          if (!h.placed) h.el.style.transition = 'none';
+          h.el.style.left = (p.x * 100) + '%';
+          h.el.style.top = (p.y * 100) + '%';
+          if (!h.placed) { void h.el.offsetWidth; h.el.style.transition = ''; h.placed = true; }
+          if (en.thumb) h.el.querySelector('.ph').style.backgroundImage = 'url("' + en.thumb + '")';
+          where = p.lat.toFixed(5) + ', ' + p.lon.toFixed(5);
+        }
+        const card = document.createElement('div');
+        card.className = 'pnl info'; card.style.setProperty('--c', color);
+        const when = document.createElement('div'); when.className = 'when';
+        if (en.ts != null) {
+          const d = new Date(en.ts);
+          when.append(
+            line('span', 'd', d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' })),
+            line('span', 't', d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })));
+        } else when.append(line('span', 'd', 'Date unknown'));
+        card.append(when, line('div', 'where', where), line('div', 'file', en.name));
+        cap.appendChild(card);
+      });
+      Object.keys(holders).forEach(k => { if (!keep.has(k)) { holders[k].el.remove(); delete holders[k]; } });
+    }
+    window.addEventListener('message', e => {
+      const m = e.data || {};
+      if (m.type === 'mapimage') {
+        img.onload = () => {
+          stage.style.setProperty('--ar', img.naturalWidth / img.naturalHeight);
+          stage.classList.remove('hidden');
+        };
+        img.src = m.url;
+        cap.textContent = '';
+      } else if (m.type === 'nomap') {
+        stage.classList.add('hidden');
+        message('No map image yet. Use “Set up map” in the control window.');
+      } else if (m.type === 'pins') {
+        pins = m.pins; calibrated = m.calibrated; dotsEl.textContent = '';
+        pins.forEach(p => {
+          if (!p || !p.on) return;
+          const d = document.createElement('div');
+          d.className = 'mk dot';
+          d.style.left = (p.x * 100) + '%'; d.style.top = (p.y * 100) + '%';
+          dotsEl.appendChild(d);
+        });
+      } else if (m.type === 'show') {
+        showEntries(m);
+      }
+    });
+  }
+
+  /* ===================== CONTROLLER ===================== */
+  else {
+    document.title = 'Photo Map Frames – control';
+    const KEY = 'pmf.map.v1';
+    let items = [], index = -1, timer = null, projector = null;
+    const wins = { map: null };
+    const photoWins = {};          // display number -> window
+    const MAX_PHOTO = 4;
+    let shown = [], showToken = 0;  // shown[k] = photo index on the k-th photo display
+    const slotShown = {};           // display number -> photo index it is showing
+    const lastSent = {};            // display number -> photo index it was last told to show
+    const FADE_KEY = 'pmf.fade.v1';
+    const base = location.href.split('#')[0].split('?')[0];
+    const S = { img: null, points: [], proj: 'mercator', pending: null, saveFailed: false };
+
+    /* ---------- windows ---------- */
+    function liveSlots() {
+      Object.keys(photoWins).forEach(k => { if (photoWins[k].closed) delete photoWins[k]; });
+      return Object.keys(photoWins).map(Number).sort((x, y) => x - y);
+    }
+    function updateOpenButton() {
+      const n = liveSlots().length;
+      $('openPhoto').textContent = n === 0 ? 'Open photo display' : 'Add photo display (' + n + ' open)';
+    }
+    function openDisplay(kind) {
+      let url = base + '?mode=' + kind, name = kind + 'Display', features = 'width=1100,height=700', slot = 0;
+      if (kind === 'photo') {
+        const used = liveSlots();
+        for (let s = 1; s <= MAX_PHOTO; s++) if (!used.includes(s)) { slot = s; break; }
+        if (!slot) { alert('You can open up to ' + MAX_PHOTO + ' photo displays.'); return; }
+        url += '&slot=' + slot; name += slot;
+        features += ',left=' + (40 + slot * 50) + ',top=' + (40 + slot * 40);
+      }
+      const w = window.open(url, name, features);
+      if (!w) { alert('The browser blocked the pop-up. Allow pop-ups for this page and try again.'); return; }
+      if (kind === 'photo') { photoWins[slot] = w; updateOpenButton(); } else wins.map = w;
+    }
+    function post(kind, msg) { const w = wins[kind]; if (w && !w.closed) w.postMessage(msg, '*'); }
+    function postPhoto(slot, msg) { const w = photoWins[slot]; if (w && !w.closed) w.postMessage(msg, '*'); }
+
+    /* small square thumbnail (cropped to a circle by the map display) */
+    function smallThumb(it) {
+      if (it.small) return Promise.resolve(it.small);
+      return new Promise(res => {
+        const im = new Image();
+        im.onload = () => {
+          const S2 = 128, c = document.createElement('canvas'); c.width = c.height = S2;
+          const side = Math.min(im.naturalWidth, im.naturalHeight);
+          c.getContext('2d').drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, S2, S2);
+          it.small = c.toDataURL('image/jpeg', 0.85); res(it.small);
+        };
+        im.onerror = () => res(null);
+        im.src = it.thumb;
+      });
+    }
+    function pushMapShow() {
+      if (!shown.length) return;
+      const slots = activeSlots().filter(sl => slotShown[sl] != null), multi = slots.length > 1, tok = ++showToken;
+      Promise.all(slots.map(async sl => {
+        const it = items[slotShown[sl]];
+        return { slot: sl, index: slotShown[sl], name: it.file.name, hasGps: it.lat != null, ts: it.ts,
+                 thumb: multi ? await smallThumb(it) : null };
+      })).then(entries => { if (tok === showToken) post('map', { type: 'show', multi, entries }); });
+    }
+    /* Fade length grows with the time between the two photos: under a minute is nearly instant,
+       about a month or more gets the full length set with the slider (log scale in between). */
+    function transitionMs(a, b) {
+      const max = Number($('fade').value) * 1000;
+      if (!a || !b || max <= 0) return 0;
+      let f = 0.4;                                         // dates unknown: middle-of-the-road
+      if (a.ts != null && b.ts != null) {
+        const gap = Math.max(1, Math.abs(b.ts - a.ts) / 1000);
+        const lo = Math.log(60), hi = Math.log(30 * 86400);
+        f = Math.min(1, Math.max(0, (Math.log(gap) - lo) / (hi - lo)));
+      }
+      let ms = Math.max(150, max * (0.06 + 0.94 * f));
+      if (timer) ms = Math.min(ms, Number($('interval').value) * 800);   // never longer than the slideshow allows
+      return Math.round(ms);
+    }
+    function sendShow() {
+      if (!shown.length) return;
+      liveSlots().forEach(sl => {
+        const i = slotShown[sl];
+        if (i == null) return;
+        const prev = lastSent[sl];
+        const duration = prev == null || prev === i ? 0 : transitionMs(items[prev], items[i]);
+        lastSent[sl] = i;
+        postPhoto(sl, { type: 'show', index: i, duration });
+      });
+      pushMapShow();
+    }
+    function updateFadeLabel() {
+      const v = Number($('fade').value);
+      $('fadeVal').textContent = v === 0 ? 'Off' : 'up to ' + v + ' s';
+    }
+    try { const v = localStorage.getItem(FADE_KEY); if (v !== null) $('fade').value = v; } catch (err) { /* not saved */ }
+    $('fade').oninput = () => {
+      updateFadeLabel();
+      try { localStorage.setItem(FADE_KEY, $('fade').value); } catch (err) { /* not saved */ }
+    };
+    updateFadeLabel();
+    function pushMapImage() { post('map', S.img ? { type: 'mapimage', url: S.img.url } : { type: 'nomap' }); }
+    function pushPins() {
+      post('map', { type: 'pins', pins: items.map(i => i.pin || null), calibrated: !!projector });
+      pushMapShow();
+    }
+    function syncAll() {
+      const files = items.map(i => i.file);
+      liveSlots().forEach(s => postPhoto(s, { type: 'files', files }));
+      sendShow(); pushMapImage(); pushPins();
+    }
+    window.addEventListener('message', e => {
+      const m = e.data || {};
+      if (m.type === 'ready' && m.mode === 'photo') {
+        photoWins[m.slot] = e.source; updateOpenButton(); delete lastSent[m.slot];
+        postPhoto(m.slot, { type: 'files', files: items.map(i => i.file) });
+        settle();
+      } else if (m.type === 'ready') {
+        wins.map = e.source; pushMapImage(); pushPins();
+      } else if (m.type === 'closed' && m.mode === 'photo') {
+        delete photoWins[m.slot]; updateOpenButton(); settle();
+      } else if (m.type === 'nav') step(m.delta);
+      else if (m.type === 'toggle') togglePlay();
+    });
+    function prune() {
+      const before = Object.keys(photoWins).length;
+      liveSlots();
+      if (Object.keys(photoWins).length !== before) { updateOpenButton(); settle(); }
+    }
+
+    /* ---------- projection ---------- */
+    const mercY = lat => Math.log(Math.tan(Math.PI / 4 + (Math.max(-85, Math.min(85, lat)) * Math.PI) / 360));
+    const yOf = lat => S.proj === 'mercator' ? mercY(lat) : lat;
+
+    function fitAxis(us, vs) {            // least-squares line  v = a*u + b
+      const n = us.length, mu = us.reduce((s, v) => s + v, 0) / n, mv = vs.reduce((s, v) => s + v, 0) / n;
+      let cov = 0, varU = 0;
+      for (let i = 0; i < n; i++) { cov += (us[i] - mu) * (vs[i] - mv); varU += (us[i] - mu) ** 2; }
+      if (varU < 1e-10) return null;
+      const a = cov / varU; return { a, b: mv - a * mu };
+    }
+    function makeProjector() {
+      if (!S.img || S.points.length < 2) return null;
+      const fx = fitAxis(S.points.map(p => p.lon), S.points.map(p => p.x));
+      const fy = fitAxis(S.points.map(p => yOf(p.lat)), S.points.map(p => p.y));
+      if (!fx || !fy || Math.abs(fx.a) < 1e-9 || Math.abs(fy.a) < 1e-9) return null;
+      return (lat, lon) => ({ x: fx.a * lon + fx.b, y: fy.a * yOf(lat) + fy.b });
+    }
+    function recompute() {
+      projector = makeProjector();
+      items.forEach(it => {
+        if (!projector || it.lat == null) { it.pin = null; return; }
+        const p = projector(it.lat, it.lon);
+        it.pin = { x: p.x, y: p.y, on: p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1, lat: it.lat, lon: it.lon };
+      });
+    }
+
+    /* ---------- saving ---------- */
+    function save() {
+      try {
+        localStorage.setItem(KEY, JSON.stringify({ img: S.img, points: S.points, proj: S.proj }));
+        S.saveFailed = false;
+      } catch (err) { S.saveFailed = true; }
+    }
+    function restore() {
+      try {
+        const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (d && d.img && d.img.url) { S.img = d.img; S.points = d.points || []; S.proj = d.proj || 'mercator'; }
+      } catch (err) { /* nothing saved */ }
+    }
+    function afterMapChange() {
+      recompute(); save(); renderSetup(); updateTags(); pushMapImage(); pushPins();
+    }
+
+    /* ---------- photo loading ---------- */
+    $('pick').onclick = () => $('fileInput').click();
+    $('pickFolder').onclick = () => $('folderInput').click();
+    $('fileInput').onchange = e => load(e.target.files);
+    $('folderInput').onchange = e => load(e.target.files);
+    $('openPhoto').onclick = () => openDisplay('photo');
+    $('openMap').onclick = () => openDisplay('map');
+    $('prev').onclick = () => step(-1);
+    $('next').onclick = () => step(1);
+    $('play').onclick = togglePlay;
+    $('interval').onchange = () => { if (timer) { stop(); start(); } };
+    document.addEventListener('keydown', e => {
+      if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+      if (e.key === 'Escape') $('setup').classList.add('hidden');
+      if (e.key === 'ArrowRight') step(1);
+      if (e.key === 'ArrowLeft') step(-1);
+    });
+
+    function exifTime(v) {          // "2023:07:15 15:32:10" -> local wall-clock timestamp
+      if (v instanceof Date) return v.getTime();
+      const m = typeof v === 'string' && v.match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+      return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
+    }
+    async function readTime(file) {
+      const pick = d => d && (d.DateTimeOriginal || d.CreateDate || d.ModifyDate || d.DateTime);
+      let v = pick(await exifr.parse(file, { pick: ['DateTimeOriginal', 'CreateDate', 'ModifyDate'], reviveValues: false }));
+      if (!v) v = pick(await exifr.parse(file, { reviveValues: false }));
+      return exifTime(v);
+    }
+    async function load(fileList) {
+      stop();
+      items.forEach(i => URL.revokeObjectURL(i.thumb));
+      const files = Array.from(fileList)
+        .filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|tiff?)$/i.test(f.name))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      items = files.map(f => ({ file: f, lat: null, lon: null, ts: null, pin: null, thumb: URL.createObjectURL(f) }));
+      index = -1; shown = [];
+      Object.keys(slotShown).forEach(k => delete slotShown[k]);
+      Object.keys(lastSent).forEach(k => delete lastSent[k]);
+      render();
+      $('status').textContent = 'Reading photo details…';
+      for (let n = 0; n < items.length; n++) {
+        try {
+          const g = await exifr.gps(items[n].file);
+          if (g && isFinite(g.latitude) && isFinite(g.longitude)) { items[n].lat = g.latitude; items[n].lon = g.longitude; }
+        } catch (err) { /* no EXIF or unreadable */ }
+        try { items[n].ts = await readTime(items[n].file); } catch (err) { /* no date */ }
+        if (n % 20 === 0) $('status').textContent = 'Reading photo details… ' + (n + 1) + ' of ' + items.length;
+      }
+      recompute(); render(); syncAll();
+      if (items.length) go(0);
+    }
+
+    /* ---------- navigation ---------- */
+    const eligible = i => !$('skipNoGps').checked || items[i].lat != null;
+    function nextEligible(i, d) {
+      const n = items.length;
+      for (let k = 1; k <= n; k++) { const j = (((i + d * k) % n) + n) % n; if (eligible(j)) return j; }
+      return i;
+    }
+    function activeSlots() { const l = liveSlots(); return l.length ? l : [1]; }
+
+    /* a new display starts in the middle of the biggest gap between the photos the others are showing */
+    function farthestIndex(taken) {
+      const len = items.length;
+      if (!taken.length) return Math.max(0, items.findIndex((_, i) => eligible(i)));
+      const pts = Array.from(new Set(taken)).sort((x, y) => x - y);
+      let best = -1, mid = pts[0];
+      pts.forEach((t, k) => {
+        const next = pts[(k + 1) % pts.length];
+        const gap = ((((next - t) % len) + len) % len) || len;
+        if (gap > best) { best = gap; mid = (t + Math.floor(gap / 2)) % len; }
+      });
+      return nextEligible((mid - 1 + len) % len, 1);
+    }
+    function settle() {            // give every open display a photo, then show them
+      if (!items.length) return;
+      const act = activeSlots();
+      Object.keys(slotShown).forEach(k => { if (!act.includes(Number(k))) delete slotShown[k]; });
+      act.forEach(sl => {
+        if (slotShown[sl] == null || slotShown[sl] >= items.length) {
+          slotShown[sl] = farthestIndex(act.filter(o => o !== sl && slotShown[o] != null).map(o => slotShown[o]));
+        }
+      });
+      refresh();
+    }
+    function refresh() {
+      shown = activeSlots().map(sl => slotShown[sl]);
+      index = shown[0];
+      sendShow(); highlight(); updateStatus(); renderRefPhoto();
+    }
+    function step(delta) {
+      if (!items.length) return;
+      if (!shown.length) { settle(); return; }
+      const act = activeSlots();
+      if ($('shuffle').checked && timer) {
+        let pool = items.map((_, i) => i).filter(i => !shown.includes(i) && eligible(i));
+        if (!pool.length) pool = items.map((_, i) => i).filter(i => eligible(i));
+        act.forEach(sl => { if (pool.length) slotShown[sl] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0]; });
+      } else {
+        act.forEach(sl => { slotShown[sl] = nextEligible(slotShown[sl], delta); });
+      }
+      refresh();
+    }
+    function go(i) {                // jump the first display to photo i; the others keep their place
+      slotShown[activeSlots()[0]] = i;
+      settle();
+    }
+    function highlight() {
+      const thumbs = document.querySelectorAll('.thumb'), slots = activeSlots();
+      thumbs.forEach(t => {
+        t.classList.remove('current'); t.style.borderColor = '';
+        const b = t.querySelector('.badge'); if (b) b.remove();
+      });
+      shown.forEach((i, k) => {
+        const t = thumbs[i]; if (!t) return;
+        t.classList.add('current');
+        t.style.borderColor = colorFor(slots[k]);
+        if (slots.length > 1) {
+          const b = document.createElement('span'); b.className = 'badge';
+          b.style.background = colorFor(slots[k]); t.appendChild(b);
+        }
+      });
+      const cur = thumbs[index]; if (cur) cur.scrollIntoView({ block: 'nearest' });
+    }
+    function start() {
+      timer = setInterval(() => step(1), Number($('interval').value) * 1000);
+      $('play').textContent = 'Pause slideshow';
+    }
+    function stop() { clearInterval(timer); timer = null; $('play').textContent = 'Play slideshow'; }
+    function togglePlay() { if (items.length) timer ? stop() : start(); }
+
+    /* ---------- grid + status ---------- */
+    function tagFor(it) {
+      if (it.lat == null) return ['No location', 'nogps'];
+      if (projector && it.pin && !it.pin.on) return ['Off map', 'nogps'];
+      return ['Located', 'gps'];
+    }
+    function updateTags() {
+      document.querySelectorAll('.thumb').forEach((b, n) => {
+        const [text, cls] = tagFor(items[n]);
+        const t = b.querySelector('.tag'); t.textContent = text; t.className = 'tag ' + cls;
+      });
+    }
+    function updateStatus() {
+      const st = $('status'); st.textContent = '';
+      if (!items.length) return;
+      const b = t => { const e = document.createElement('b'); e.textContent = String(t); return e; };
+      st.append(b(items.length), ' photos, ', b(items.filter(i => i.lat != null).length), ' with location, ',
+        b(items.filter(i => i.ts != null).length), ' with date');
+      if (shown.length) st.append('   |   Showing ', b(shown.map(i => items[i].file.name + (items[i].lat == null ? ' (no location)' : '')).join(',  ')));
+    }
+    function render() {
+      const grid = $('grid');
+      grid.textContent = '';
+      const has = items.length > 0;
+      ['prev', 'next', 'play'].forEach(id => $(id).disabled = !has);
+      if (!has) {
+        grid.innerHTML = '<div class="empty"><p><b>No photos loaded yet.</b></p>' +
+          '<p>Choose photos or a folder, then use Set up map to add your own map image. ' +
+          'Open the photo display and the map display, drag each window to its own monitor, ' +
+          'click inside it and press F for full screen.</p></div>';
+        updateStatus(); return;
+      }
+      items.forEach((it, n) => {
+        const b = document.createElement('button');
+        b.className = 'thumb'; b.type = 'button'; b.title = it.file.name;
+        b.innerHTML = '<img loading="lazy" alt=""><span class="tag"></span>';
+        b.querySelector('img').src = it.thumb;
+        b.onclick = () => go(n);
+        grid.appendChild(b);
+      });
+      updateTags(); updateStatus(); highlight();
+    }
+
+    /* ---------- map setup ---------- */
+    $('setupBtn').onclick = () => { $('setup').classList.remove('hidden'); renderSetup(); };
+    $('setupDone').onclick = () => $('setup').classList.add('hidden');
+    $('chooseMap').onclick = () => $('mapInput').click();
+    $('mapInput').onchange = e => { if (e.target.files[0]) loadMapFile(e.target.files[0]); e.target.value = ''; };
+    $('proj').onchange = e => { S.proj = e.target.value; afterMapChange(); };
+    $('coords').oninput = updateAddButton;
+
+    function loadMapFile(file) {
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => {
+        const sc = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.naturalWidth * sc); c.height = Math.round(im.naturalHeight * sc);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        S.img = { url: c.toDataURL('image/jpeg', 0.9), ar: c.width / c.height };
+        S.points = []; S.pending = null;
+        URL.revokeObjectURL(url);
+        afterMapChange();
+      };
+      im.onerror = () => alert('That file could not be read as an image.');
+      im.src = url;
+    }
+
+    $('setStage').addEventListener('click', e => {
+      const r = $('setStage').getBoundingClientRect();
+      S.pending = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+      renderSetup();
+      $('coords').focus();
+    });
+
+    function parseCoords(text) {
+      const nums = (text.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+      if (nums.length < 2) return null;
+      const [lat, lon] = nums;
+      return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+    }
+    function updateAddButton() { $('addPoint').disabled = !(S.pending && parseCoords($('coords').value)); }
+
+    $('addPoint').onclick = () => {
+      const c = parseCoords($('coords').value);
+      if (!S.pending || !c) return;
+      S.points.push({ x: S.pending.x, y: S.pending.y, lat: c.lat, lon: c.lon });
+      S.pending = null; $('coords').value = '';
+      afterMapChange();
+    };
+
+    function gpsIndexes() { return items.map((it, i) => it.lat != null ? i : -1).filter(i => i >= 0); }
+    function stepGps(delta) {
+      const list = gpsIndexes(); if (!list.length) return;
+      const pos = list.indexOf(index);
+      const next = pos < 0 ? (delta > 0 ? 0 : list.length - 1) : (pos + delta + list.length) % list.length;
+      go(list[next]);
+    }
+    $('rpPrev').onclick = () => stepGps(-1);
+    $('rpNext').onclick = () => stepGps(1);
+    $('usePhoto').onclick = () => {
+      const it = items[index];
+      if (it && it.lat != null) { $('coords').value = it.lat.toFixed(6) + ', ' + it.lon.toFixed(6); updateAddButton(); }
+    };
+    function renderRefPhoto() {
+      const it = items[index], ok = it && it.lat != null;
+      const hasAny = gpsIndexes().length > 0;
+      $('refPhoto').classList.toggle('hidden', !hasAny);
+      $('usePhoto').classList.toggle('hidden', !hasAny);
+      $('rpImg').src = ok ? it.thumb : '';
+      $('rpImg').classList.toggle('hidden', !ok);
+      $('rpName').textContent = ok ? it.file.name : (hasAny ? 'Pick a photo that has a location' : '');
+      $('usePhoto').disabled = !ok;
+    }
+
+    function marker(cls, x, y, text) {
+      const d = document.createElement('div');
+      d.className = 'mk ' + cls; d.style.left = (x * 100) + '%'; d.style.top = (y * 100) + '%';
+      if (text) d.textContent = text;
+      return d;
+    }
+    function renderSetup() {
+      const hasImg = !!S.img;
+      $('noMapMsg').classList.toggle('hidden', hasImg);
+      $('setStage').classList.toggle('hidden', !hasImg);
+      if (hasImg) {
+        const st = $('setStage'), im = $('setImg');
+        st.style.setProperty('--ar', S.img.ar);
+        if (im.getAttribute('data-k') !== String(S.img.url.length) + S.img.url.slice(-40)) {
+          im.src = S.img.url; im.setAttribute('data-k', String(S.img.url.length) + S.img.url.slice(-40));
+        }
+        st.querySelectorAll('.mk').forEach(n => n.remove());
+        if (projector) items.forEach(it => { if (it.pin && it.pin.on) st.appendChild(marker('dot', it.pin.x, it.pin.y)); });
+        S.points.forEach((p, i) => st.appendChild(marker('ref', p.x, p.y, String(i + 1))));
+        if (S.pending) st.appendChild(marker('pend', S.pending.x, S.pending.y));
+      }
+      $('proj').value = S.proj;
+      $('projHint').textContent = S.proj === 'mercator'
+        ? 'Use this for screenshots from Google Maps, Apple Maps or OpenStreetMap. North must be at the top.'
+        : 'Use this for a hand-drawn map or a scan with evenly scaled distances. North must be at the top.';
+      $('pendHint').textContent = !hasImg ? '' : S.pending
+        ? 'Spot chosen. Enter its coordinates, or use a photo taken there.'
+        : 'Click the map to choose a spot.';
+
+      const list = $('ptList'); list.textContent = '';
+      S.points.forEach((p, i) => {
+        const row = document.createElement('div'); row.className = 'ptrow';
+        const n = document.createElement('span'); n.className = 'n'; n.textContent = String(i + 1);
+        const c = document.createElement('span'); c.className = 'c'; c.textContent = p.lat.toFixed(4) + ', ' + p.lon.toFixed(4);
+        const rm = document.createElement('button'); rm.type = 'button'; rm.textContent = 'Remove';
+        rm.setAttribute('aria-label', 'Remove reference point ' + (i + 1));
+        rm.onclick = () => { S.points.splice(i, 1); afterMapChange(); };
+        row.append(n, c, rm); list.appendChild(row);
+      });
+
+      const cs = $('calStatus');
+      let msg, cls = '';
+      if (!hasImg) msg = '';
+      else if (S.points.length < 2) { msg = 'Add at least 2 reference points.'; cls = 'bad'; }
+      else if (!projector) { msg = 'These points are too close together in one direction. Add a point that is farther east or west, or north or south, of the others.'; cls = 'bad'; }
+      else {
+        const withGps = items.filter(i => i.lat != null).length, off = items.filter(i => i.pin && !i.pin.on).length;
+        msg = 'Map ready with ' + S.points.length + ' reference points.' +
+          (withGps ? ' The teal dots show where your photos land' + (off ? ' (' + off + ' fall outside the map).' : '.') : '');
+        cls = 'ok';
+      }
+      if (S.saveFailed) msg += ' The map could not be saved for next time, so you will need to set it up again.';
+      cs.textContent = msg; cs.className = cls;
+      renderRefPhoto(); updateAddButton();
+    }
+
+    /* ---------- start ---------- */
+    restore();
+    recompute();
+    render();
+    renderSetup();
+    setInterval(prune, 1500);
+  }
+})();
+</script>
+</body>
+</html>
