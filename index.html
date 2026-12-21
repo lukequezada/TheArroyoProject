@@ -138,11 +138,14 @@
     <h1>Photo Map Frames</h1>
     <button class="primary" id="pick">Choose photos</button>
     <button id="pickFolder">Choose folder</button>
-    <input id="fileInput" type="file" accept="image/*" multiple class="hidden">
-    <input id="folderInput" type="file" accept="image/*" webkitdirectory multiple class="hidden">
+    <button id="reopen" class="hidden"></button>
+    <button id="clear" disabled>Clear photos</button>
+    <input id="fileInput" type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.tif,.tiff" multiple class="hidden">
+    <input id="folderInput" type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.tif,.tiff" webkitdirectory multiple class="hidden">
     <button id="setupBtn">Set up map</button>
     <span class="spacer"></span>
-    <button id="openPhoto">Open photo display</button>
+    <button id="openLand">Open horizontal display</button>
+    <button id="openPort">Open vertical display</button>
     <button id="openMap">Open map display</button>
   </div>
   <div class="bar">
@@ -164,6 +167,7 @@
     </label>
     <label><input type="checkbox" id="shuffle"> Shuffle</label>
     <label><input type="checkbox" id="skipNoGps"> Skip photos without location</label>
+    <label title="Photos with a location that falls outside your map image. Needs the map to be set up."><input type="checkbox" id="skipOff"> Skip photos outside the map</label>
   </div>
   <div class="status" id="status"></div>
   <div id="grid"></div>
@@ -185,7 +189,7 @@
       <section>
         <h2>1. Map image</h2>
         <button id="chooseMap">Choose map image</button>
-        <input id="mapInput" type="file" accept="image/*" class="hidden">
+        <input id="mapInput" type="file" accept=".jpg,.jpeg,.png,.webp" class="hidden">
         <p>Choosing a new image clears your reference points.</p>
       </section>
       <section>
@@ -209,6 +213,11 @@
           <option value="flat">Drawing or scan</option>
         </select>
         <p id="projHint"></p>
+      </section>
+      <section>
+        <h2>4. Use on other computers</h2>
+        <p>Download your map settings, then add the file (named map.json) to your GitHub repository next to index.html.</p>
+        <button id="exportMap" disabled>Download map settings</button>
       </section>
       <p id="calStatus"></p>
     </aside>
@@ -237,6 +246,7 @@
 (function () {
   const mode = new URLSearchParams(location.search).get('mode') || 'controller';
   const slot = Number(new URLSearchParams(location.search).get('slot')) || 1;
+  const orient = new URLSearchParams(location.search).get('orient') === 'port' ? 'port' : 'land';
   const $ = id => document.getElementById(id);
   const SLOT_COLORS = ['#c8431f', '#1a7f77', '#3763c9', '#9444a8'];   // one color per photo display
   const colorFor = n => SLOT_COLORS[(((n || 1) - 1) % SLOT_COLORS.length + SLOT_COLORS.length) % SLOT_COLORS.length];
@@ -254,12 +264,13 @@
       if (e.key === ' ') { e.preventDefault(); send({ type: 'toggle' }); }
     });
     window.addEventListener('beforeunload', () => send({ type: 'closed', mode, slot }));
-    send({ type: 'ready', mode, slot });
+    send({ type: 'ready', mode, slot, orient });
+    setInterval(() => send({ type: 'hello', mode, slot, orient }), 2000);
   }
 
   /* ===================== PHOTO DISPLAY ===================== */
   if (mode === 'photo') {
-    document.title = 'Photo display ' + slot;
+    document.title = (orient === 'port' ? 'Vertical' : 'Horizontal') + ' photo display';
     displayCommon();
     let files = [], urls = {}, cur = -1, top = -1, token = 0, doneTimer = null;
     const layers = [$('layerA'), $('layerB')];
@@ -267,7 +278,7 @@
     /* The new photo fades in on top of the old one. Both layers are full-screen and opaque black behind
        the picture, so photos with different shapes dissolve cleanly. */
     async function present(i, ms) {
-      urls[i] = urls[i] || URL.createObjectURL(files[i]);
+      urls[i] = urls[i] || files[i].url || URL.createObjectURL(files[i]);
       const my = ++token;
       try { const im = new Image(); im.src = urls[i]; await im.decode(); } catch (err) { /* show it anyway */ }
       if (my !== token) return;
@@ -294,6 +305,8 @@
       if (m.type === 'files') {
         Object.values(urls).forEach(URL.revokeObjectURL);
         urls = {}; files = m.files; cur = -1;
+      } else if (m.type === 'empty') {
+        $('photoHint').textContent = m.text; $('photoHint').classList.remove('hidden');
       } else if (m.type === 'show') {
         const f = files[m.index];
         if (!f || m.index === cur) return;
@@ -403,6 +416,7 @@
     const MAX_PHOTO = 4;
     let shown = [], showToken = 0;  // shown[k] = photo index on the k-th photo display
     const slotShown = {};           // display number -> photo index it is showing
+    const slotOrient = {};          // display number -> 'land' or 'port'
     const lastSent = {};            // display number -> photo index it was last told to show
     const FADE_KEY = 'pmf.fade.v1';
     const base = location.href.split('#')[0].split('?')[0];
@@ -410,25 +424,30 @@
 
     /* ---------- windows ---------- */
     function liveSlots() {
-      Object.keys(photoWins).forEach(k => { if (photoWins[k].closed) delete photoWins[k]; });
+      Object.keys(photoWins).forEach(k => {
+        if (photoWins[k].closed) { delete photoWins[k]; delete slotOrient[k]; delete lastSent[k]; }
+      });
       return Object.keys(photoWins).map(Number).sort((x, y) => x - y);
     }
     function updateOpenButton() {
-      const n = liveSlots().length;
-      $('openPhoto').textContent = n === 0 ? 'Open photo display' : 'Add photo display (' + n + ' open)';
+      const sl = liveSlots();
+      const nP = sl.filter(k => slotOrient[k] === 'port').length, nL = sl.length - nP;
+      $('openLand').textContent = nL ? 'Add horizontal display (' + nL + ' open)' : 'Open horizontal display';
+      $('openPort').textContent = nP ? 'Add vertical display (' + nP + ' open)' : 'Open vertical display';
     }
-    function openDisplay(kind) {
+    function openDisplay(kind, orient) {
       let url = base + '?mode=' + kind, name = kind + 'Display', features = 'width=1100,height=700', slot = 0;
       if (kind === 'photo') {
         const used = liveSlots();
         for (let s = 1; s <= MAX_PHOTO; s++) if (!used.includes(s)) { slot = s; break; }
         if (!slot) { alert('You can open up to ' + MAX_PHOTO + ' photo displays.'); return; }
-        url += '&slot=' + slot; name += slot;
-        features += ',left=' + (40 + slot * 50) + ',top=' + (40 + slot * 40);
+        url += '&slot=' + slot + '&orient=' + orient; name += slot;
+        features = (orient === 'port' ? 'width=720,height=1000' : 'width=1100,height=700') +
+          ',left=' + (40 + slot * 50) + ',top=' + (40 + slot * 40);
       }
       const w = window.open(url, name, features);
       if (!w) { alert('The browser blocked the pop-up. Allow pop-ups for this page and try again.'); return; }
-      if (kind === 'photo') { photoWins[slot] = w; updateOpenButton(); } else wins.map = w;
+      if (kind === 'photo') { photoWins[slot] = w; slotOrient[slot] = orient; updateOpenButton(); } else wins.map = w;
     }
     function post(kind, msg) { const w = wins[kind]; if (w && !w.closed) w.postMessage(msg, '*'); }
     function postPhoto(slot, msg) { const w = photoWins[slot]; if (w && !w.closed) w.postMessage(msg, '*'); }
@@ -439,10 +458,12 @@
       return new Promise(res => {
         const im = new Image();
         im.onload = () => {
-          const S2 = 128, c = document.createElement('canvas'); c.width = c.height = S2;
-          const side = Math.min(im.naturalWidth, im.naturalHeight);
-          c.getContext('2d').drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, S2, S2);
-          it.small = c.toDataURL('image/jpeg', 0.85); res(it.small);
+          try {
+            const S2 = 128, c = document.createElement('canvas'); c.width = c.height = S2;
+            const side = Math.min(im.naturalWidth, im.naturalHeight);
+            c.getContext('2d').drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, S2, S2);
+            it.small = c.toDataURL('image/jpeg', 0.85); res(it.small);
+          } catch (err) { res(it.thumb); }
         };
         im.onerror = () => res(null);
         im.src = it.thumb;
@@ -473,10 +494,13 @@
       return Math.round(ms);
     }
     function sendShow() {
-      if (!shown.length) return;
       liveSlots().forEach(sl => {
         const i = slotShown[sl];
-        if (i == null) return;
+        if (i == null) {
+          delete lastSent[sl];
+          postPhoto(sl, { type: 'empty', text: 'No ' + (slotOrient[sl] === 'port' ? 'vertical' : 'horizontal') + ' photos to show' });
+          return;
+        }
         const prev = lastSent[sl];
         const duration = prev == null || prev === i ? 0 : transitionMs(items[prev], items[i]);
         lastSent[sl] = i;
@@ -505,15 +529,21 @@
       sendShow(); pushMapImage(); pushPins();
     }
     window.addEventListener('message', e => {
-      const m = e.data || {};
+      let m = e.data || {};
+      if (m.type === 'hello') {          // a display that this page does not know yet, e.g. after a refresh
+        const known = m.mode === 'photo' ? photoWins[m.slot] && !photoWins[m.slot].closed : wins.map && !wins.map.closed;
+        if (known) return;
+        m = Object.assign({}, m, { type: 'ready' });
+      }
       if (m.type === 'ready' && m.mode === 'photo') {
-        photoWins[m.slot] = e.source; updateOpenButton(); delete lastSent[m.slot];
+        photoWins[m.slot] = e.source; slotOrient[m.slot] = m.orient === 'port' ? 'port' : 'land';
+        updateOpenButton(); delete lastSent[m.slot];
         postPhoto(m.slot, { type: 'files', files: items.map(i => i.file) });
         settle();
       } else if (m.type === 'ready') {
         wins.map = e.source; pushMapImage(); pushPins();
       } else if (m.type === 'closed' && m.mode === 'photo') {
-        delete photoWins[m.slot]; updateOpenButton(); settle();
+        delete photoWins[m.slot]; delete slotOrient[m.slot]; updateOpenButton(); settle();
       } else if (m.type === 'nav') step(m.delta);
       else if (m.type === 'toggle') togglePlay();
     });
@@ -569,10 +599,12 @@
 
     /* ---------- photo loading ---------- */
     $('pick').onclick = () => $('fileInput').click();
-    $('pickFolder').onclick = () => $('folderInput').click();
+    $('pickFolder').onclick = pickFolder;
+    $('clear').onclick = () => clearPhotos();
     $('fileInput').onchange = e => load(e.target.files);
     $('folderInput').onchange = e => load(e.target.files);
-    $('openPhoto').onclick = () => openDisplay('photo');
+    $('openLand').onclick = () => openDisplay('photo', 'land');
+    $('openPort').onclick = () => openDisplay('photo', 'port');
     $('openMap').onclick = () => openDisplay('map');
     $('prev').onclick = () => step(-1);
     $('next').onclick = () => step(1);
@@ -587,52 +619,132 @@
 
     function exifTime(v) {          // "2023:07:15 15:32:10" -> local wall-clock timestamp
       if (v instanceof Date) return v.getTime();
-      const m = typeof v === 'string' && v.match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+      const m = typeof v === 'string' && v.match(/^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
       return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
     }
-    async function readTime(file) {
-      const pick = d => d && (d.DateTimeOriginal || d.CreateDate || d.ModifyDate || d.DateTime);
-      let v = pick(await exifr.parse(file, { pick: ['DateTimeOriginal', 'CreateDate', 'ModifyDate'], reviveValues: false }));
-      if (!v) v = pick(await exifr.parse(file, { reviveValues: false }));
-      return exifTime(v);
+    const shapeOf = (w, h) => !(w > 0 && h > 0) ? null : w > h ? 'land' : h > w ? 'port' : 'sq';
+    function shapeFromExif(d) {
+      if (!d) return null;
+      let w = d.ExifImageWidth, h = d.ExifImageHeight;
+      if (!(w > 0 && h > 0)) return null;
+      let o = Number(d.Orientation);                          // 5 to 8 means the photo is stored sideways
+      if (!(o >= 1)) o = /90|270|transpose|transverse/i.test(String(d.Orientation || '')) ? 6 : 1;
+      if (o >= 5) [w, h] = [h, w];
+      return shapeOf(w, h);
     }
-    async function load(fileList) {
+    function measure(url) {          // slower fallback: ask the browser how big the picture is
+      return new Promise(res => {
+        const im = new Image();
+        im.onload = () => res(shapeOf(im.naturalWidth, im.naturalHeight));
+        im.onerror = () => res(null);
+        im.src = url;
+      });
+    }
+    /* ---------- loading photos: each photo is read once, remembered, and imported once ---------- */
+    const PHOTO_RE = /\.(jpe?g|png|webp|heic|heif|tiff?)$/i;          // stills only: no videos, no GIFs
+    const isPhoto = f => PHOTO_RE.test(f.name) && !/^(video\/|image\/gif)/.test(f.type || '');
+    const fileKey = f => f.name + '|' + f.size + '|' + f.lastModified;
+    const byName = (a, b) => a.file.name.localeCompare(b.file.name, undefined, { numeric: true });
+    let loading = Promise.resolve(), loadNote = '';
+
+    async function readDetails(file) {         // one read of the file gives location, date, size and rotation
+      let d = null;
+      try { d = await exifr.parse(file, { reviveValues: false, translateValues: false }); } catch (err) { /* no EXIF */ }
+      let lat = d ? Number(d.latitude) : NaN, lon = d ? Number(d.longitude) : NaN;
+      if (!(isFinite(lat) && isFinite(lon)) || (lat === 0 && lon === 0) || Math.abs(lat) > 90 || Math.abs(lon) > 180) { lat = null; lon = null; }
+      const t = d && (d.DateTimeOriginal || d.CreateDate || d.ModifyDate || d.DateTime);
+      let shape = shapeFromExif(d);
+      if (!shape) { const u = URL.createObjectURL(file); shape = await measure(u); URL.revokeObjectURL(u); }
+      return { lat, lon, ts: exifTime(t), shape };
+    }
+    function mergeItems(fresh) {               // add new photos, keep what each display is showing
+      const shownKeys = {};
+      Object.keys(slotShown).forEach(sl => {
+        const it = slotShown[sl] != null && items[slotShown[sl]];
+        if (it) shownKeys[sl] = it.key;
+      });
+      items = items.concat(fresh).sort(byName);
+      const pos = new Map(items.map((it, i) => [it.key, i]));
+      Object.keys(shownKeys).forEach(sl => { slotShown[sl] = pos.get(shownKeys[sl]); });
+      Object.keys(lastSent).forEach(k => delete lastSent[k]);
+      recompute(); render();
+    }
+    function load(fileList) {                  // one load at a time, so the same photo cannot be added twice
+      const list = Array.from(fileList);
+      loading = loading.then(() => doLoad(list)).catch(err => console.error(err));
+      return loading;
+    }
+    async function doLoad(list) {
       stop();
-      items.forEach(i => URL.revokeObjectURL(i.thumb));
-      const files = Array.from(fileList)
-        .filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|tiff?)$/i.test(f.name))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-      items = files.map(f => ({ file: f, lat: null, lon: null, ts: null, pin: null, thumb: URL.createObjectURL(f) }));
-      index = -1; shown = [];
+      $('reopen').classList.add('hidden');
+      loadNote = '';
+      const incoming = list.filter(isPhoto), ignored = list.length - incoming.length;
+      const have = new Set(items.map(i => i.key));
+      let fresh = [], dupes = 0;
+      for (const f of incoming) {               // same name, size and date as a photo we already have
+        const key = fileKey(f);
+        if (have.has(key)) { dupes++; continue; }
+        have.add(key);
+        fresh.push({ key, file: f, lat: null, lon: null, ts: null, shape: null, pin: null, thumb: null });
+      }
+      const cache = await idbGetMany(fresh.map(i => i.key));
+      const todo = fresh.filter(i => !cache.has(i.key)).length, wrote = [];
+      let n = 0;
+      for (const it of fresh) {
+        let d = cache.get(it.key);
+        if (!d) {
+          if (n++ % 10 === 0) $('status').textContent = 'Reading photo details… ' + n + ' of ' + todo;
+          d = await readDetails(it.file);
+          wrote.push([it.key, d]);
+        }
+        it.lat = d.lat; it.lon = d.lon; it.ts = d.ts; it.shape = d.shape;
+      }
+      if (wrote.length) idbPutMany(wrote);
+      const sigs = new Set(items.map(i => i.sig).filter(Boolean));
+      const kept = [];
+      for (const it of fresh) {                 // a renamed copy: same size, capture time and place
+        it.sig = it.ts != null ? [it.file.size, it.ts, it.lat, it.lon].join('|') : null;
+        if (it.sig && sigs.has(it.sig)) { dupes++; continue; }
+        if (it.sig) sigs.add(it.sig);
+        it.thumb = URL.createObjectURL(it.file);
+        kept.push(it);
+      }
+      loadNote = [dupes && dupes + (dupes === 1 ? ' duplicate' : ' duplicates') + ' skipped',
+                  ignored && ignored + (ignored === 1 ? ' other file' : ' other files') + ' ignored'].filter(Boolean).join(', ');
+      mergeItems(kept);
+      syncAll();
+      settle();
+      updateStatus();
+    }
+    function clearPhotos() {
+      stop();
+      items.forEach(i => { if (i.file instanceof File) URL.revokeObjectURL(i.thumb); });
+      items = []; index = -1; shown = []; loadNote = '';
       Object.keys(slotShown).forEach(k => delete slotShown[k]);
       Object.keys(lastSent).forEach(k => delete lastSent[k]);
-      render();
-      $('status').textContent = 'Reading photo details…';
-      for (let n = 0; n < items.length; n++) {
-        try {
-          const g = await exifr.gps(items[n].file);
-          if (g && isFinite(g.latitude) && isFinite(g.longitude)) { items[n].lat = g.latitude; items[n].lon = g.longitude; }
-        } catch (err) { /* no EXIF or unreadable */ }
-        try { items[n].ts = await readTime(items[n].file); } catch (err) { /* no date */ }
-        if (n % 20 === 0) $('status').textContent = 'Reading photo details… ' + (n + 1) + ' of ' + items.length;
-      }
-      recompute(); render(); syncAll();
-      if (items.length) go(0);
+      render(); syncAll();
     }
 
     /* ---------- navigation ---------- */
-    const eligible = i => !$('skipNoGps').checked || items[i].lat != null;
-    function nextEligible(i, d) {
+    const skipOk = i => (!$('skipNoGps').checked || items[i].lat != null) &&
+                        (!$('skipOff').checked || !(items[i].pin && !items[i].pin.on));
+    const fits = (i, sl) => {          // does photo i suit display sl? (square photos suit both)
+      const o = slotOrient[sl], sh = items[i].shape;
+      return !o || !sh || sh === 'sq' || sh === o;
+    };
+    const eligibleFor = (i, sl) => skipOk(i) && fits(i, sl);
+    function nextEligible(i, d, sl) {
       const n = items.length;
-      for (let k = 1; k <= n; k++) { const j = (((i + d * k) % n) + n) % n; if (eligible(j)) return j; }
-      return i;
+      for (let k = 1; k <= n; k++) { const j = (((i + d * k) % n) + n) % n; if (eligibleFor(j, sl)) return j; }
+      return null;
     }
     function activeSlots() { const l = liveSlots(); return l.length ? l : [1]; }
 
-    /* a new display starts in the middle of the biggest gap between the photos the others are showing */
-    function farthestIndex(taken) {
+    /* a new display starts in the middle of the biggest gap between the photos the others are showing,
+       then moves on to the first photo that suits its orientation */
+    function farthestIndex(taken, sl) {
       const len = items.length;
-      if (!taken.length) return Math.max(0, items.findIndex((_, i) => eligible(i)));
+      if (!taken.length) { const f = items.findIndex((_, i) => eligibleFor(i, sl)); return f < 0 ? null : f; }
       const pts = Array.from(new Set(taken)).sort((x, y) => x - y);
       let best = -1, mid = pts[0];
       pts.forEach((t, k) => {
@@ -640,22 +752,23 @@
         const gap = ((((next - t) % len) + len) % len) || len;
         if (gap > best) { best = gap; mid = (t + Math.floor(gap / 2)) % len; }
       });
-      return nextEligible((mid - 1 + len) % len, 1);
+      return nextEligible((mid - 1 + len) % len, 1, sl);
     }
-    function settle() {            // give every open display a photo, then show them
+    function settle() {            // give every open display a suitable photo, then show them
       if (!items.length) return;
       const act = activeSlots();
       Object.keys(slotShown).forEach(k => { if (!act.includes(Number(k))) delete slotShown[k]; });
       act.forEach(sl => {
-        if (slotShown[sl] == null || slotShown[sl] >= items.length) {
-          slotShown[sl] = farthestIndex(act.filter(o => o !== sl && slotShown[o] != null).map(o => slotShown[o]));
+        const cur = slotShown[sl];
+        if (cur == null || cur >= items.length || !fits(cur, sl)) {
+          slotShown[sl] = farthestIndex(act.filter(o => o !== sl && slotShown[o] != null).map(o => slotShown[o]), sl);
         }
       });
       refresh();
     }
     function refresh() {
-      shown = activeSlots().map(sl => slotShown[sl]);
-      index = shown[0];
+      shown = activeSlots().map(sl => slotShown[sl]).filter(v => v != null);
+      index = shown.length ? shown[0] : -1;
       sendShow(); highlight(); updateStatus(); renderRefPhoto();
     }
     function step(delta) {
@@ -663,16 +776,31 @@
       if (!shown.length) { settle(); return; }
       const act = activeSlots();
       if ($('shuffle').checked && timer) {
-        let pool = items.map((_, i) => i).filter(i => !shown.includes(i) && eligible(i));
-        if (!pool.length) pool = items.map((_, i) => i).filter(i => eligible(i));
-        act.forEach(sl => { if (pool.length) slotShown[sl] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0]; });
+        const taken = new Set(shown);
+        act.forEach(sl => {
+          let pool = items.map((_, i) => i).filter(i => !taken.has(i) && eligibleFor(i, sl));
+          if (!pool.length) pool = items.map((_, i) => i).filter(i => eligibleFor(i, sl));
+          if (!pool.length) return;
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          slotShown[sl] = pick; taken.add(pick);
+        });
       } else {
-        act.forEach(sl => { slotShown[sl] = nextEligible(slotShown[sl], delta); });
+        act.forEach(sl => {
+          if (slotShown[sl] == null) return;
+          const nx = nextEligible(slotShown[sl], delta, sl);
+          if (nx != null) slotShown[sl] = nx;
+        });
       }
       refresh();
     }
-    function go(i) {                // jump the first display to photo i; the others keep their place
-      slotShown[activeSlots()[0]] = i;
+    function go(i) {                // show photo i on the first display that suits it; the others keep their place
+      const sl = activeSlots().find(s => fits(i, s));
+      if (sl == null) {
+        $('status').textContent = 'Open a ' + (items[i].shape === 'port' ? 'vertical' : 'horizontal') + ' display to show that photo.';
+        setTimeout(updateStatus, 3000);
+        return;
+      }
+      slotShown[sl] = i;
       settle();
     }
     function highlight() {
@@ -681,17 +809,29 @@
         t.classList.remove('current'); t.style.borderColor = '';
         const b = t.querySelector('.badge'); if (b) b.remove();
       });
-      shown.forEach((i, k) => {
-        const t = thumbs[i]; if (!t) return;
-        t.classList.add('current');
-        t.style.borderColor = colorFor(slots[k]);
-        if (slots.length > 1) {
+      const multi = slots.filter(sl => slotShown[sl] != null).length > 1;
+      slots.forEach(sl => {
+        const t = thumbs[slotShown[sl]];
+        if (slotShown[sl] == null || !t) return;
+        t.classList.add('current'); t.style.borderColor = colorFor(sl);
+        if (multi) {
           const b = document.createElement('span'); b.className = 'badge';
-          b.style.background = colorFor(slots[k]); t.appendChild(b);
+          b.style.background = colorFor(sl); t.appendChild(b);
         }
       });
       const cur = thumbs[index]; if (cur) cur.scrollIntoView({ block: 'nearest' });
     }
+    /* turning a skip option on moves any display that is showing a now-excluded photo to the next suitable one */
+    ['skipNoGps', 'skipOff'].forEach(id => {
+      $(id).onchange = () => {
+        if (!items.length) return;
+        activeSlots().forEach(sl => {
+          const i = slotShown[sl];
+          if (i != null && !eligibleFor(i, sl)) slotShown[sl] = nextEligible(i, 1, sl);
+        });
+        refresh();
+      };
+    });
     function start() {
       timer = setInterval(() => step(1), Number($('interval').value) * 1000);
       $('play').textContent = 'Pause slideshow';
@@ -716,14 +856,18 @@
       if (!items.length) return;
       const b = t => { const e = document.createElement('b'); e.textContent = String(t); return e; };
       st.append(b(items.length), ' photos, ', b(items.filter(i => i.lat != null).length), ' with location, ',
-        b(items.filter(i => i.ts != null).length), ' with date');
+        b(items.filter(i => i.ts != null).length), ' with date, ',
+        b(items.filter(i => i.shape === 'port').length), ' portrait, ', b(items.filter(i => i.shape === 'land').length), ' landscape');
+      const off = projector ? items.filter(i => i.pin && !i.pin.on).length : 0;
+      if (off) st.append(', ', b(off), ' outside the map');
+      if (loadNote) st.append('   |   ' + loadNote);
       if (shown.length) st.append('   |   Showing ', b(shown.map(i => items[i].file.name + (items[i].lat == null ? ' (no location)' : '')).join(',  ')));
     }
     function render() {
       const grid = $('grid');
       grid.textContent = '';
       const has = items.length > 0;
-      ['prev', 'next', 'play'].forEach(id => $(id).disabled = !has);
+      ['prev', 'next', 'play', 'clear'].forEach(id => $(id).disabled = !has);
       if (!has) {
         grid.innerHTML = '<div class="empty"><p><b>No photos loaded yet.</b></p>' +
           '<p>Choose photos or a folder, then use Set up map to add your own map image. ' +
@@ -749,6 +893,13 @@
     $('mapInput').onchange = e => { if (e.target.files[0]) loadMapFile(e.target.files[0]); e.target.value = ''; };
     $('proj').onchange = e => { S.proj = e.target.value; afterMapChange(); };
     $('coords').oninput = updateAddButton;
+    $('exportMap').onclick = () => {
+      const blob = new Blob([JSON.stringify({ img: S.img, points: S.points, proj: S.proj })], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'map.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
 
     function loadMapFile(file) {
       const url = URL.createObjectURL(file), im = new Image();
@@ -866,7 +1017,122 @@
       }
       if (S.saveFailed) msg += ' The map could not be saved for next time, so you will need to set it up again.';
       cs.textContent = msg; cs.className = cls;
+      $('exportMap').disabled = !projector;
       renderRefPhoto(); updateAddButton();
+    }
+
+    /* ---------- remembering the photo folder (Chrome and Edge) ---------- */
+    function idb() {
+      return new Promise((res, rej) => {
+        const r = indexedDB.open('pmf', 2);
+        r.onupgradeneeded = () => {
+          ['kv', 'details'].forEach(n => { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); });
+        };
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+    }
+    async function idbGet(k) {
+      const db = await idb();
+      return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    }
+    async function idbSet(k, v) {
+      const db = await idb();
+      return new Promise((res, rej) => { const q = db.transaction('kv', 'readwrite').objectStore('kv').put(v, k); q.onsuccess = () => res(); q.onerror = () => rej(q.error); });
+    }
+    async function idbGetMany(keys) {          // remembered photo details: Map of key -> details
+      const out = new Map();
+      try {
+        const db = await idb();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('details'), st = tx.objectStore('details');
+          keys.forEach(k => { const q = st.get(k); q.onsuccess = () => { if (q.result && q.result.v === 1) out.set(k, q.result); }; });
+          tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+        });
+      } catch (err) { /* no cache available */ }
+      return out;
+    }
+    async function idbPutMany(entries) {
+      try {
+        const db = await idb();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('details', 'readwrite'), st = tx.objectStore('details');
+          entries.forEach(([k, d]) => st.put(Object.assign({ v: 1 }, d), k));
+          tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+        });
+      } catch (err) { /* not remembered */ }
+    }
+    async function readDir(dir, out) {
+      for await (const [name, h] of dir.entries()) {
+        if (name.startsWith('.')) continue;
+        if (h.kind === 'file') { if (PHOTO_RE.test(name)) out.push(await h.getFile()); }
+        else if (h.kind === 'directory') await readDir(h, out);
+      }
+    }
+    async function loadFromHandle(dir) {
+      $('status').textContent = 'Reading folder…';
+      const files = [];
+      await readDir(dir, files);
+      await load(files);
+    }
+    async function pickFolder() {
+      if (!window.showDirectoryPicker) { $('folderInput').click(); return; }     // Firefox and Safari: cannot be remembered
+      let dir;
+      try { dir = await window.showDirectoryPicker({ id: 'pmf-photos', mode: 'read' }); } catch (err) { return; }
+      try { await idbSet('folder', dir); } catch (err) { /* could not be remembered */ }
+      await loadFromHandle(dir);
+    }
+    async function restoreFolder() {
+      if (items.length || !window.showDirectoryPicker) return;
+      let dir;
+      try { dir = await idbGet('folder'); } catch (err) { return; }
+      if (!dir) return;
+      let perm = 'prompt';
+      try { perm = await dir.queryPermission({ mode: 'read' }); } catch (err) { /* ask below */ }
+      if (perm === 'granted') { await loadFromHandle(dir); return; }
+      const btn = $('reopen');
+      btn.textContent = 'Reopen \u201C' + dir.name + '\u201D';
+      btn.classList.remove('hidden');
+      btn.onclick = async () => {
+        try { if ((await dir.requestPermission({ mode: 'read' })) !== 'granted') return; } catch (err) { return; }
+        await loadFromHandle(dir);
+      };
+    }
+
+    /* ---------- hosted mode: photos.json and map.json next to this page ---------- */
+    async function loadHostedMap() {
+      if (S.img) return;                       // a map saved in this browser wins
+      try {
+        const r = await fetch('map.json', { cache: 'no-cache' });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d || !d.img || !d.img.url) return;
+        S.img = d.img; S.points = d.points || []; S.proj = d.proj || 'mercator';
+        recompute(); renderSetup();
+      } catch (err) { /* no hosted map */ }
+    }
+    async function loadManifest() {
+      let list;
+      try {
+        const r = await fetch('photos.json', { cache: 'no-cache' });
+        if (!r.ok) return;
+        list = ((await r.json()) || {}).photos;
+      } catch (err) { return; }                // opened from disk, or no photos.json: choose photos by hand
+      if (!Array.isArray(list) || !list.length || items.length) return;
+      const abs = u => new URL(u, location.href).href;
+      items = list.map(p => ({
+        key: abs(p.file), file: { name: p.name || String(p.file).split('/').pop(), url: abs(p.file) },
+        lat: p.lat != null ? p.lat : null, lon: p.lon != null ? p.lon : null,
+        ts: exifTime(p.taken), shape: shapeOf(p.w, p.h), pin: null, thumb: abs(p.thumb || p.file)
+      }));
+      const missing = items.filter(it => !it.shape);
+      for (let k = 0; k < missing.length; k += 12) {
+        await Promise.all(missing.slice(k, k + 12).map(async it => { it.shape = await measure(it.thumb); }));
+      }
+      index = -1; shown = [];
+      Object.keys(slotShown).forEach(k => delete slotShown[k]);
+      Object.keys(lastSent).forEach(k => delete lastSent[k]);
+      recompute(); render(); settle();
     }
 
     /* ---------- start ---------- */
@@ -875,6 +1141,7 @@
     render();
     renderSetup();
     setInterval(prune, 1500);
+    (async () => { await loadHostedMap(); await loadManifest(); await restoreFolder(); })();
   }
 })();
 </script>
