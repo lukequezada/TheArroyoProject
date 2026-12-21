@@ -1147,8 +1147,9 @@
     async function loadHostedMap() {
       const d = await fetchSiteMap();
       S.site = d;
-      // the site's map is used unless a map was made or loaded in this browser
-      if (d && (!S.img || S.src !== 'local')) { applyMap(d, 'site'); afterMapChange(true); }
+      // The GitHub-hosted map.json is the shared default and takes priority
+      // over any older map saved in this browser.
+      if (d) { applyMap(d, 'site'); afterMapChange(true); }
       else renderSetup();
     }
     async function loadManifest() {
