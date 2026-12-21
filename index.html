@@ -216,8 +216,12 @@
       </section>
       <section>
         <h2>4. Use on other computers</h2>
-        <p>Download your map settings, then add the file (named map.json) to your GitHub repository next to index.html.</p>
+        <p>Download your map settings, then add the file to your GitHub repository next to index.html. It must be named exactly map.json. Browsers rename repeat downloads, for example to map (1).json, so check the name first.</p>
         <button id="exportMap" disabled>Download map settings</button>
+        <p id="mapSource"></p>
+        <button id="useSite" class="hidden">Use the map from the site</button>
+        <button id="importMap">Load a map settings file</button>
+        <input id="mapJson" type="file" accept=".json,application/json" class="hidden">
       </section>
       <p id="calStatus"></p>
     </aside>
@@ -420,7 +424,8 @@
     const lastSent = {};            // display number -> photo index it was last told to show
     const FADE_KEY = 'pmf.fade.v1';
     const base = location.href.split('#')[0].split('?')[0];
-    const S = { img: null, points: [], proj: 'mercator', pending: null, saveFailed: false };
+    // src: 'site' = taken from the site's map.json, 'local' = made or loaded in this browser
+    const S = { img: null, points: [], proj: 'mercator', pending: null, saveFailed: false, src: null, site: null, siteNote: '' };
 
     /* ---------- windows ---------- */
     function liveSlots() {
@@ -583,17 +588,20 @@
     /* ---------- saving ---------- */
     function save() {
       try {
-        localStorage.setItem(KEY, JSON.stringify({ img: S.img, points: S.points, proj: S.proj }));
+        localStorage.setItem(KEY, JSON.stringify(S.src === 'site'
+          ? { src: 'site' }                                   // the site's map is fetched again on each visit
+          : { img: S.img, points: S.points, proj: S.proj, src: 'local' }));
         S.saveFailed = false;
       } catch (err) { S.saveFailed = true; }
     }
     function restore() {
       try {
         const d = JSON.parse(localStorage.getItem(KEY) || 'null');
-        if (d && d.img && d.img.url) { S.img = d.img; S.points = d.points || []; S.proj = d.proj || 'mercator'; }
+        if (d && d.img && d.img.url) { S.img = d.img; S.points = d.points || []; S.proj = d.proj || 'mercator'; S.src = 'local'; }
       } catch (err) { /* nothing saved */ }
     }
-    function afterMapChange() {
+    function afterMapChange(fromSite) {
+      if (!fromSite) S.src = 'local';
       recompute(); save(); renderSetup(); updateTags(); pushMapImage(); pushPins();
     }
 
@@ -892,6 +900,17 @@
     $('chooseMap').onclick = () => $('mapInput').click();
     $('mapInput').onchange = e => { if (e.target.files[0]) loadMapFile(e.target.files[0]); e.target.value = ''; };
     $('proj').onchange = e => { S.proj = e.target.value; afterMapChange(); };
+    $('useSite').onclick = () => { if (S.site) { applyMap(S.site, 'site'); afterMapChange(true); } };
+    $('importMap').onclick = () => $('mapJson').click();
+    $('mapJson').onchange = async e => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      try {
+        const d = JSON.parse(await f.text());
+        if (!d || !d.img || !d.img.url || !Array.isArray(d.points)) throw new Error('not a map file');
+        applyMap(d, 'local'); afterMapChange();
+      } catch (err) { alert('That file is not a map settings file.'); }
+    };
     $('coords').oninput = updateAddButton;
     $('exportMap').onclick = () => {
       const blob = new Blob([JSON.stringify({ img: S.img, points: S.points, proj: S.proj })], { type: 'application/json' });
@@ -1018,6 +1037,11 @@
       if (S.saveFailed) msg += ' The map could not be saved for next time, so you will need to set it up again.';
       cs.textContent = msg; cs.className = cls;
       $('exportMap').disabled = !projector;
+      const ms = $('mapSource');
+      ms.textContent = S.src === 'site' ? 'Using the map.json from this site.'
+        : S.src === 'local' && S.img ? 'Using a map saved in this browser.' + (S.site ? ' This site also has a map.json.' : '') : '';
+      if (S.siteNote && !S.site) ms.textContent += (ms.textContent ? ' ' : '') + S.siteNote;
+      $('useSite').classList.toggle('hidden', !(S.site && S.src === 'local'));
       renderRefPhoto(); updateAddButton();
     }
 
@@ -1100,16 +1124,32 @@
     }
 
     /* ---------- hosted mode: photos.json and map.json next to this page ---------- */
-    async function loadHostedMap() {
-      if (S.img) return;                       // a map saved in this browser wins
+    async function fetchSiteMap() {
+      const url = new URL('map.json', location.href).href;
       try {
-        const r = await fetch('map.json', { cache: 'no-cache' });
-        if (!r.ok) return;
+        const r = await fetch(url, { cache: 'no-cache' });
+        if (r.status === 404) { S.siteNote = 'No map.json was found at ' + url + ' (check the file name and that it sits next to index.html).'; return null; }
+        if (!r.ok) { S.siteNote = 'map.json could not be loaded (error ' + r.status + ').'; return null; }
         const d = await r.json();
-        if (!d || !d.img || !d.img.url) return;
-        S.img = d.img; S.points = d.points || []; S.proj = d.proj || 'mercator';
-        recompute(); renderSetup();
-      } catch (err) { /* no hosted map */ }
+        if (!d || !d.img || !d.img.url || !Array.isArray(d.points)) { S.siteNote = 'map.json was found but is not a map settings file.'; return null; }
+        S.siteNote = '';
+        return d;
+      } catch (err) {
+        S.siteNote = location.protocol === 'file:'
+          ? 'This page is open from a file on this computer, so the site\u2019s map.json is not available.'
+          : 'map.json could not be read (' + err.message + ').';
+        return null;
+      }
+    }
+    function applyMap(d, src) {
+      S.img = d.img; S.points = d.points || []; S.proj = d.proj || 'mercator'; S.pending = null; S.src = src;
+    }
+    async function loadHostedMap() {
+      const d = await fetchSiteMap();
+      S.site = d;
+      // the site's map is used unless a map was made or loaded in this browser
+      if (d && (!S.img || S.src !== 'local')) { applyMap(d, 'site'); afterMapChange(true); }
+      else renderSetup();
     }
     async function loadManifest() {
       let list;
