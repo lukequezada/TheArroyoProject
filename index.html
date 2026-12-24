@@ -12,7 +12,8 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font: 15px/1.45 Georgia, Cambria, "Times New Roman", Times, serif; }
+    font: 15px/1.45 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+  #mapwrap { font-family: Georgia, Cambria, "Times New Roman", Times, serif; }   /* only the map screen is serif */
   button, select, input[type=text], input[type=number] { font: inherit; color: var(--text); background: var(--panel);
     border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; }
   button, select { cursor: pointer; }
@@ -355,7 +356,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261224-1142";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261224-1213";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
@@ -420,8 +421,8 @@
     // one frame for a single display, or three side by side for the one-window view
     const defs = combo ? [
       { key: 'slot:' + sl, cls: 'land', src: location.pathname + '?mode=photo&slot=' + sl + '&orient=land&framed=1', slot: sl },
-      { key: 'slot:' + sp, cls: 'port', src: location.pathname + '?mode=photo&slot=' + sp + '&orient=port&framed=1', slot: sp },
-      { key: 'map', cls: 'map', src: location.pathname + '?mode=map&framed=1' }
+      { key: 'map', cls: 'map', src: location.pathname + '?mode=map&framed=1' },
+      { key: 'slot:' + sp, cls: 'port', src: location.pathname + '?mode=photo&slot=' + sp + '&orient=port&framed=1', slot: sp }
     ] : [{ key: null, cls: '', src: location.pathname + location.search + (location.search ? '&' : '?') + 'framed=1' }];
     const holder = document.createElement('div');
     if (combo) { shell.classList.add('combo'); holder.id = 'comboRow'; }
