@@ -223,6 +223,7 @@
         <label class="chk"><input type="checkbox" id="mDays" checked> Days: one photo from every day</label>
         <label class="chk"><input type="checkbox" id="mSweep" checked> Sweep: across the map, north or south</label>
         <label class="chk"><input type="checkbox" id="mPlaces" checked> Places: one place at a time, over the years</label>
+        <label class="chk"><input type="checkbox" id="mTod" checked> Time of day: every photo, from early morning to night</label>
         <p>Each display finishes one way, then starts the next. If a display has no photos for a way, it skips to the next.</p>
       </div>
       <div class="grp">
@@ -346,7 +347,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261223-2321";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261223-2334";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
@@ -504,7 +505,8 @@
     const holders = {};   // photo display number -> { el, placed, trail: [photo index], last, color }
     const METHOD_TEXT = {
       timeline: ['Timeline', 'every photo, oldest first'], days: ['Days', 'one photo from every day'],
-      sweep: ['Sweep', 'across the map, north or south'], places: ['Places', 'one place at a time, over the years']
+      sweep: ['Sweep', 'across the map, north or south'], places: ['Places', 'one place at a time, over the years'],
+      tod: ['Time of day', 'every photo, by the time it was taken']
     };
     const root = document.documentElement;
     function applyUi(z) {
@@ -678,8 +680,8 @@
     const DEFAULT_ANCHOR = Date.UTC(2026, 0, 1);
     let syncAnchor = DEFAULT_ANCHOR;
     let lastManifestText = null, lastMapText = null, reloading = false, noticeTimer = null;
-    const METHODS = ['timeline', 'days', 'sweep', 'places'];
-    const METHOD_IDS = { timeline: 'mTimeline', days: 'mDays', sweep: 'mSweep', places: 'mPlaces' };
+    const METHODS = ['timeline', 'days', 'sweep', 'places', 'tod'];
+    const METHOD_IDS = { timeline: 'mTimeline', days: 'mDays', sweep: 'mSweep', places: 'mPlaces', tod: 'mTod' };
     const PLACE_KM = 0.4;           // about a quarter mile
     let chrono = [], rank = [], places = [];
     const base = location.href.split('#')[0].split('?')[0];
@@ -1108,6 +1110,12 @@
       });
       return out;
     }
+    /* Time of day: every photo that has a date, in the order of the time of day it was taken, whatever the day */
+    function todPlan(ok) {
+      const clock = i => { const d = new Date(items[i].ts); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); };
+      return chrono.filter(i => items[i].ts != null && ok(i))
+        .sort((a, b) => (clock(a) - clock(b)) || (items[a].ts - items[b].ts) || (a - b));
+    }
     function buildPlan(o, m, rng) {
       const ok = i => okFor(i, o);
       if (m === 'timeline') { const list = chrono.filter(ok); return $('shuffle').checked ? shuffled(list, rng) : list; }
@@ -1124,6 +1132,7 @@
       }
       if (m === 'sweep') return sweepPlan(ok, rng);
       if (m === 'places') return placesPlan(ok, rng);
+      if (m === 'tod') return todPlan(ok);
       return [];
     }
 
@@ -1693,9 +1702,9 @@
 
     /* ---------- settings that are remembered ---------- */
     const SETTING_IDS = { interval: 'value', shuffle: 'check', skipNoGps: 'check', skipOff: 'check', fade: 'value', fadeVar: 'value',
-      dwellVar: 'value', mTimeline: 'check', mDays: 'check', mSweep: 'check', mPlaces: 'check', uiScale: 'value',
+      dwellVar: 'value', mTimeline: 'check', mDays: 'check', mSweep: 'check', mPlaces: 'check', mTod: 'check', uiScale: 'value',
       swapArrows: 'check', autoZoom: 'check', cHorz: 'value', cVert: 'value', cMapBg: 'value', cPhotoBg: 'value', updEvery: 'value' };
-    const SEQ_IDS = ['interval', 'dwellVar', 'shuffle', 'skipNoGps', 'skipOff', 'mTimeline', 'mDays', 'mSweep', 'mPlaces'];
+    const SEQ_IDS = ['interval', 'dwellVar', 'shuffle', 'skipNoGps', 'skipOff', 'mTimeline', 'mDays', 'mSweep', 'mPlaces', 'mTod'];
     const COLOR_DEFAULTS = { cHorz: '#c8431f', cVert: '#1a7f77', cMapBg: '#0f1113', cPhotoBg: '#000000' };
     const SETTINGS_KEY = 'pmf.settings.v3';
     function loadSettings() {
