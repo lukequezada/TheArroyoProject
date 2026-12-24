@@ -12,8 +12,8 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font: 15px/1.45 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
-  button, select, input[type=text] { font: inherit; color: var(--text); background: var(--panel);
+    font: 15px/1.45 Georgia, Cambria, "Times New Roman", Times, serif; }
+  button, select, input[type=text], input[type=number] { font: inherit; color: var(--text); background: var(--panel);
     border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; }
   button, select { cursor: pointer; }
   button:hover { border-color: var(--accent); }
@@ -97,8 +97,14 @@
   /* ---------- Window shell (every display window is a shell around a frame) ---------- */
   #shell { position: fixed; inset: 0; background: #000; }
   #shell iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
-  #fsPill { position: fixed; z-index: 10; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 18px;
-    border-radius: 20px; background: rgba(21,23,26,.92); color: #fff; cursor: pointer; border: 1px solid var(--accent); }
+  #shell.combo { display: flex; align-items: center; justify-content: center; background: #000; }
+  #comboRow { display: flex; gap: 6px; --h: min(100vh, calc((100vw - 12px) / 2.62)); height: var(--h); }
+  #comboRow iframe { position: relative; inset: auto; height: 100%; border: 0; background: #000; flex: none; }
+  #comboRow iframe.land { width: calc(var(--h) * 16 / 9); }
+  #comboRow iframe.port { width: calc(var(--h) * 9 / 16); }
+  #comboRow iframe.map { width: calc(var(--h) * .27); }
+  #fsPill { position: fixed; z-index: 10; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 14px 24px; font-size: 20px; text-align: center; white-space: nowrap;
+    border-radius: 24px; background: rgba(21,23,26,.92); color: #fff; cursor: pointer; border: 1px solid var(--accent); }
 
   /* ---------- Map display ---------- */
   :root { --u: 1.75; }          /* size of the map screen's labels and pins, set from the control window */
@@ -125,11 +131,8 @@
   #dots .mk.dot { width: calc(10px * var(--pu, var(--u))); height: calc(10px * var(--pu, var(--u)));
     border: calc(1.5px * var(--pu, var(--u))) solid rgba(255,255,255,.9); box-shadow: 0 0 calc(3px * var(--pu, var(--u))) rgba(0,0,0,.5);
     transition: width 1.4s ease-in-out, height 1.4s ease-in-out; }
-  #methodbar { position: fixed; z-index: 20; left: calc(16px * var(--u)); right: calc(16px * var(--u)); top: calc(16px * var(--u));
-    display: flex; flex-wrap: wrap; gap: .7em 1em; justify-content: center; pointer-events: none; font-size: calc(15px * var(--u)); }
-  .pnl.meth { padding: .5em 1em; min-width: 11em; text-align: center; }
-  .pnl.meth .m { font-weight: 700; letter-spacing: .02em; }
-  .pnl.meth .n { font-size: .87em; opacity: .88; }
+  .pnl .meth { font-size: .87em; opacity: .93; margin-bottom: .15em; }
+  .pnl .meth b { letter-spacing: .02em; }
   #mapcap { position: fixed; left: calc(16px * var(--u)); right: calc(16px * var(--u)); bottom: calc(16px * var(--u));
     display: flex; flex-wrap: wrap; gap: .7em 1em; justify-content: center; pointer-events: none;
     font-size: calc(15px * var(--u)); }
@@ -185,6 +188,7 @@
     <button id="openLand">Open horizontal display</button>
     <button id="openPort">Open vertical display</button>
     <button id="openMap">Open map display</button>
+    <button id="openCombo" title="All three displays side by side in one window: for a computer with no extra monitors, or to try things out">Open all three in one window</button>
     <span class="spacer"></span>
     <span class="note" id="notice"></span>
     <span class="note" id="updStatus"></span>
@@ -250,6 +254,7 @@
         <h3>Keeping every device in step</h3>
         <p>All displays follow one continuous sequence tied to the clock, so every device that shows the same website photos shows the same picture at the same moment: horizontal with horizontal, vertical with vertical. To control every device from GitHub, press the button, then add the downloaded file to your repository as <b>sync.json</b> next to index.html. Devices apply it when they check for updates.</p>
         <button id="dlSync">Download sync settings</button>
+        <button id="useSiteSettings" title="Forget the settings changed on this device and use the site's">Use the site's settings</button>
         <p id="syncNote"></p>
         <p>Devices need their clocks set automatically (the default on most computers and phones) to stay within a second or so of each other.</p>
       </div>
@@ -328,7 +333,7 @@
 </div>
 
 <!-- ================= Window shell (display windows) ================= -->
-<div id="shell" class="hidden"><div id="fsPill" class="hidden">Click for full screen</div></div>
+<div id="shell" class="hidden"><div id="fsPill" class="hidden">Click anywhere for full screen</div></div>
 
 <!-- ================= Photo display ================= -->
 <div id="photo" class="hidden">
@@ -344,18 +349,17 @@
     <img id="mapImg" alt="Map">
     <div id="dots"></div>
   </div>
-  <div id="methodbar"></div>
   <div id="mapcap"><div class="pnl plain">Waiting for the control window…</div></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261223-2348";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261224-1142";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
-  const isShell = (mode === 'photo' || mode === 'map') && !framed;
+  const isShell = (mode === 'photo' || mode === 'map' || mode === 'combo') && !framed;
   const slot = Number(params.get('slot')) || 1;
   const orient = params.get('orient') === 'port' ? 'port' : 'land';
   const $ = id => document.getElementById(id);
@@ -400,6 +404,8 @@
     document.addEventListener('keydown', e => {
       if (e.key === 'f' || e.key === 'F') toggleFs();
     });
+    // any click or key press in the display counts for the shell as the click the browser wants before full screen
+    ['pointerdown', 'keydown', 'touchend'].forEach(t => document.addEventListener(t, () => send({ type: 'poke' }), true));
     send({ type: 'ready', mode, slot, orient });
     setInterval(() => send({ type: 'hello', mode, slot, orient }), 2000);
   }
@@ -408,24 +414,44 @@
   /* The window itself only holds a frame. The frame can be reloaded to pick up a new version of the page
      without leaving full screen, and the control window talks to the frame through the shell. */
   if (isShell) {
-    document.title = mode === 'map' ? 'Map display' : (orient === 'port' ? 'Vertical' : 'Horizontal') + ' photo display';
-    const shell = $('shell'), pill = $('fsPill'), frame = document.createElement('iframe');
-    const frameSrc = location.pathname + location.search + (location.search ? '&' : '?') + 'framed=1';
-    frame.src = frameSrc;
-    frame.setAttribute('allow', 'fullscreen');
-    shell.insertBefore(frame, pill);
+    const combo = mode === 'combo', sl = Number(params.get('sl')) || 1, sp = Number(params.get('sp')) || 2;
+    document.title = combo ? 'All displays' : mode === 'map' ? 'Map display' : (orient === 'port' ? 'Vertical' : 'Horizontal') + ' photo display';
+    const shell = $('shell'), pill = $('fsPill');
+    // one frame for a single display, or three side by side for the one-window view
+    const defs = combo ? [
+      { key: 'slot:' + sl, cls: 'land', src: location.pathname + '?mode=photo&slot=' + sl + '&orient=land&framed=1', slot: sl },
+      { key: 'slot:' + sp, cls: 'port', src: location.pathname + '?mode=photo&slot=' + sp + '&orient=port&framed=1', slot: sp },
+      { key: 'map', cls: 'map', src: location.pathname + '?mode=map&framed=1' }
+    ] : [{ key: null, cls: '', src: location.pathname + location.search + (location.search ? '&' : '?') + 'framed=1' }];
+    const holder = document.createElement('div');
+    if (combo) { shell.classList.add('combo'); holder.id = 'comboRow'; }
+    const frames = defs.map(d => {
+      const el = document.createElement('iframe');
+      el.src = d.src; el.className = d.cls; el.setAttribute('allow', 'fullscreen');
+      if (combo) holder.appendChild(el); else shell.insertBefore(el, pill);
+      return Object.assign({ el }, d);
+    });
+    if (combo) shell.insertBefore(holder, pill);
     const toOpener = msg => { try { if (window.opener) window.opener.postMessage(msg, '*'); } catch (err) { /* control window gone */ } };
-    let needClick = false;
+    let needClick = false, armed = false;
     const showPill = () => pill.classList.toggle('hidden', !(needClick && !document.fullscreenElement));
     async function tryFs() {
-      try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); needClick = false; }
+      try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); needClick = false; armed = false; }
       catch (err) { needClick = true; }           // browsers want a click in this window first
       showPill();
     }
+    // after "Fullscreen all" a window that could not do it on its own goes full screen at the next click or key press anywhere in it
+    const ifArmed = () => { if (armed && !document.fullscreenElement) tryFs(); };
+    document.addEventListener('pointerdown', ifArmed, true);
+    document.addEventListener('keydown', ifArmed, true);
+    document.addEventListener('touchend', ifArmed, true);
     const toggleFs = () => document.fullscreenElement ? document.exitFullscreen() : tryFs();
-    async function reloadFrame() {
-      try { await fetch(frameSrc, { cache: 'reload' }); } catch (err) { /* offline: reload from cache */ }
-      try { frame.contentWindow.location.reload(); } catch (err) { frame.src = frameSrc; }
+    let lastReload = 0;
+    async function reloadFrames() {
+      if (Date.now() - lastReload < 1500) return;      // the control window may ask once for every display
+      lastReload = Date.now();
+      try { await fetch(frames[0].src, { cache: 'reload' }); } catch (err) { /* offline: reload from cache */ }
+      frames.forEach(f => { try { f.el.contentWindow.location.reload(); } catch (err) { f.el.src = f.src; } });
     }
     pill.onclick = tryFs;
     document.addEventListener('fullscreenchange', showPill);
@@ -433,17 +459,22 @@
     document.addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') toggleFs(); });
     window.addEventListener('message', e => {
       const m = e.data || {};
-      if (e.source === frame.contentWindow) {
-        if (m.type === 'fs-toggle') toggleFs(); else toOpener(m);
+      if (frames.some(f => f.el.contentWindow === e.source)) {
+        if (m.type === 'fs-toggle') toggleFs(); else if (m.type === 'poke') ifArmed(); else toOpener(m);
       } else if (m.type === 'fullscreen') {
-        if (m.on) { if (!document.fullscreenElement) tryFs(); } else if (document.fullscreenElement) document.exitFullscreen();
+        if (m.on) { if (!document.fullscreenElement) { armed = true; tryFs(); } }
+        else { armed = false; needClick = false; showPill(); if (document.fullscreenElement) document.exitFullscreen(); }
       } else if (m.type === 'reload-code') {
-        reloadFrame();
-      } else if (frame.contentWindow) {
-        frame.contentWindow.postMessage(m, '*');
+        reloadFrames();
+      } else {                       // from the control window: for one display, or for all of them
+        const key = m.__slot != null ? 'slot:' + m.__slot : m.__to === 'map' ? 'map' : null;
+        frames.forEach(f => { if ((!key || f.key === null || f.key === key) && f.el.contentWindow) f.el.contentWindow.postMessage(m, '*'); });
       }
     });
-    window.addEventListener('beforeunload', () => toOpener({ type: 'closed', mode, slot }));
+    window.addEventListener('beforeunload', () => {
+      if (combo) frames.filter(f => f.slot).forEach(f => toOpener({ type: 'closed', mode: 'photo', slot: f.slot }));
+      else toOpener({ type: 'closed', mode, slot });
+    });
   }
 
   /* ===================== PHOTO DISPLAY ===================== */
@@ -504,7 +535,7 @@
   /* ===================== MAP DISPLAY ===================== */
   else if (mode === 'map') {
     displayCommon();
-    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap'), bar = $('methodbar');
+    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap');
     let pins = [], calibrated = false, lastShow = null, ui = { scale: 1.75, swap: false, zoom: false, bg: '#0f1113' };
     const holders = {};   // photo display number -> { el, placed, trail: [photo index], last, color }
     const METHOD_TEXT = {
@@ -513,12 +544,16 @@
       tod: ['Time of day', 'every photo, by the time it was taken']
     };
     const root = document.documentElement;
+    let lastZ = 1;
+    const fit = () => Math.min(1, window.innerWidth / 450);      // a display narrower than the 450 px map screen gets smaller panels
     function applyUi(z) {
-      root.style.setProperty('--u', String(ui.scale));
-      root.style.setProperty('--pu', String(ui.scale / (z || 1)));
+      lastZ = z || 1;
+      root.style.setProperty('--u', String(ui.scale * fit()));
+      root.style.setProperty('--pu', String(ui.scale * fit() / lastZ));
       root.style.setProperty('--mbg', ui.bg);
     }
     applyUi(1);
+    window.addEventListener('resize', () => { applyUi(lastZ); fitZoom(); });
 
     /* Automatic zoom: scale the map so the current pins and every dot on it fill the screen. */
     function fitZoom() {
@@ -588,7 +623,7 @@
     function showEntries(m) {
       lastShow = m;
       stage.classList.toggle('multi', !!m.multi);
-      cap.textContent = ''; bar.textContent = '';
+      cap.textContent = '';
       const keep = new Set();
       let trailChanged = false;
       m.entries.forEach(en => {
@@ -614,13 +649,7 @@
           if (en.thumb) h.el.querySelector('.ph').style.backgroundImage = 'url("' + en.thumb + '")';
           where = p.lat.toFixed(5) + ', ' + p.lon.toFixed(5);
         }
-        // top of the screen: how this display is going through the photos
-        const mt = METHOD_TEXT[en.method], mp = document.createElement('div');
-        mp.className = 'pnl meth'; mp.style.setProperty('--c', color);
-        mp.append(line('div', 'm', mt ? mt[0] : 'Preview'),
-                  line('div', 'n', mt ? mt[1] + (en.total ? ' \u00B7 ' + en.pos + ' of ' + en.total : '') : 'a photo you picked'));
-        bar.appendChild(mp);
-        // bottom of the screen: the photo itself
+        // one panel for each display: how it is going through the photos, then the photo itself
         const card = document.createElement('div');
         card.className = 'pnl info'; card.style.setProperty('--c', color);
         const body = document.createElement('div'); body.className = 'body';
@@ -631,7 +660,11 @@
             line('span', 'd', d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' })),
             line('span', 't', d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })));
         } else when.append(line('span', 'd', 'Date unknown'));
-        body.append(when, line('div', 'where', where), line('div', 'file', en.name));
+        const mt = METHOD_TEXT[en.method], meth = document.createElement('div');
+        meth.className = 'meth';
+        meth.append(line('b', '', mt ? mt[0] : 'Preview'),
+                    document.createTextNode(' \u00B7 ' + (mt ? mt[1] + (en.total ? ' \u00B7 ' + en.pos + ' of ' + en.total : '') : 'a photo you picked')));
+        body.append(meth, when, line('div', 'where', where), line('div', 'file', en.name));
         if (en.orient) {          // the arrow points to the screen this label describes
           const dir = ((en.orient === 'port') !== ui.swap) ? 'right' : 'left';
           if (dir === 'left') card.append(arrow('left'), body); else card.append(body, arrow('right'));
@@ -652,7 +685,7 @@
         img.src = m.url;
         cap.textContent = '';
       } else if (m.type === 'nomap') {
-        stage.classList.add('hidden'); bar.textContent = '';
+        stage.classList.add('hidden');
         message('No map image yet. Use \u201CSet up map\u201D in the control window.');
       } else if (m.type === 'pins') {
         pins = m.pins; calibrated = m.calibrated; redrawTrails(); fitZoom();
@@ -723,8 +756,19 @@
       if (kind === 'photo') { photoWins[slot] = w; slotOrient[slot] = orient; updateOpenButton(); } else wins.map = w;
       return w;
     }
-    function post(kind, msg) { const w = wins[kind]; if (w && !w.closed) w.postMessage(msg, '*'); }
-    function postPhoto(slot, msg) { const w = photoWins[slot]; if (w && !w.closed) w.postMessage(msg, '*'); }
+    // __to / __slot say which display a message is for, so one window that holds several displays can pass it on
+    function post(kind, msg) { const w = wins[kind]; if (w && !w.closed) w.postMessage(Object.assign({ __to: kind }, msg), '*'); }
+    function postPhoto(slot, msg) { const w = photoWins[slot]; if (w && !w.closed) w.postMessage(Object.assign({ __slot: slot }, msg), '*'); }
+    function openCombo() {              // one window with the horizontal display, the vertical display and the map
+      const used = liveSlots(), free = [];
+      for (let k = 1; k <= MAX_PHOTO; k++) if (!used.includes(k)) free.push(k);
+      if (free.length < 2) { alert('Close a photo display first: the one-window view needs room for two.'); return; }
+      const [a, b] = free;
+      const w = window.open(base + '?mode=combo&sl=' + a + '&sp=' + b, 'comboDisplay' + a, 'width=1500,height=620,left=40,top=40');
+      if (!w) { alert('The browser blocked the pop-up. Allow pop-ups for this page and try again.'); return; }
+      photoWins[a] = w; slotOrient[a] = 'land'; photoWins[b] = w; slotOrient[b] = 'port'; wins.map = w;
+      updateOpenButton();
+    }
     function notice(text, ms) {
       $('notice').textContent = text; clearTimeout(noticeTimer);
       if (text) noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, ms || 20000);
@@ -1191,17 +1235,45 @@
     const phaseOf = (o, rank) => ((o === 'port' ? 0.5 : 0) + (rank * 0.6180339887) % 1) % 1;   // different starting places
     function rankOf(sl) { const o = slotOrient[sl]; return liveSlots().filter(k => slotOrient[k] === o && k < sl).length; }
     function invalidateSeq() { seqVersion++; }
+    /* One display's photos for one way of going through them, with how long each stays. */
+    function planFor(o, rank, m) {
+      const list = buildPlan(o, m, rngFor(['pmf', o || 'any', rank, m, $('shuffle').checked ? 's' : 'o'].join('|')));
+      const starts = [], durs = [];
+      let len = 0;
+      list.forEach(i => { const d = dwellMs(i); starts.push(len); durs.push(d); len += d; });
+      return { method: m, list, starts, durs, len };
+    }
+    /* Every display goes through a method at its own pace, but the displays leave it together: the method lasts as long as
+       the slowest display needs to get through its photos once, and a display that finishes sooner goes round again.
+       The slowest is worked out for the first two displays of each kind, so every device agrees. */
+    const CANON = [['land', 0], ['land', 1], ['port', 0], ['port', 1]];
+    let periodMemo = { key: '', v: {} };
+    function periodOf(m) {
+      const key = seqVersion + '|' + SEQ_IDS.map(id => SETTING_IDS[id] === 'check' ? ($(id).checked ? 1 : 0) : $(id).value).join(',');
+      if (periodMemo.key !== key) periodMemo = { key, v: {} };
+      if (periodMemo.v[m] == null) periodMemo.v[m] = Math.max(0, ...CANON.map(([o, r]) => planFor(o, r, m).len));
+      return periodMemo.v[m];
+    }
     function buildSeqNow(o, rank) {
       const segs = [];
       let total = 0;
       enabledMethods().forEach(m => {
-        const list = buildPlan(o, m, rngFor(['pmf', o || 'any', rank, m, $('shuffle').checked ? 's' : 'o'].join('|')));
-        if (!list.length) return;
-        const starts = [], durs = [], start = total;
-        list.forEach(i => { const d = dwellMs(i); starts.push(total); durs.push(d); total += d; });
-        segs.push({ method: m, list, starts, durs, start, end: total });
+        const period = periodOf(m);
+        if (!period) return;
+        const own = planFor(o, rank, m);
+        segs.push(Object.assign(own, { start: total, end: total + period, borrowed: !own.list.length }));
+        total += period;
       });
-      return { segs, total, o, rank, v: seqVersion, offset: phaseOf(o, rank) * total, shift: 0 };
+      segs.forEach((sg, k) => {                       // a display with no photos for a method shows the next method it has
+        if (!sg.borrowed) return;
+        for (let j = 1; j < segs.length; j++) {
+          const nx = segs[(k + j) % segs.length];
+          if (!nx.borrowed) { sg.method = nx.method; sg.list = nx.list; sg.starts = nx.starts; sg.durs = nx.durs; sg.len = nx.len; break; }
+        }
+      });
+      if (segs.some(sg => !sg.list.length)) return { segs: [], total: 0, o, rank, v: seqVersion, offset: 0, shift: 0 };
+      segs.forEach(sg => { sg.phase = Math.round(phaseOf(o, rank) * sg.len); });   // each display starts in a different place
+      return { segs, total, o, rank, v: seqVersion, offset: 0, shift: 0 };
     }
     /* Every day at midnight Pacific a device that uses its own timing is put back on the site's method and photo number,
        then carries on at its own pace. If the method the site is on is switched off here, it just carries on as it was. */
@@ -1210,9 +1282,10 @@
       seq.day = pacMidnight(nowMs());
       if (!siteSync || !seq.total || !seqDiffers()) return seq;
       const g = withSiteSettings(() => { const gs = buildSeqNow(o, rank); return gs.total ? locate(gs, seq.day) : null; });
-      const here = g && seq.segs.find(sg => sg.method === g.seg.method);
+      const here = g && seq.segs.find(sg => sg.method === g.seg.method && !sg.borrowed);
       if (here) {
-        const t0 = here.starts[Math.min(g.pos, here.list.length - 1)];
+        const within0 = (((here.starts[Math.min(g.pos, here.list.length - 1)] - here.phase) % here.len) + here.len) % here.len;
+        const t0 = here.start + within0;
         const was = (((seq.day - syncAnchor + seq.offset) % seq.total) + seq.total) % seq.total;
         seq.shift = (((t0 - was) % seq.total) + seq.total) % seq.total;
       } else seq.shift = prevShift || 0;
@@ -1228,9 +1301,11 @@
       if (!seq || !seq.total) return null;
       const t = (((now - syncAnchor + seq.offset) % seq.total) + seq.total) % seq.total;
       const sg = seq.segs.find(g => t < g.end) || seq.segs[seq.segs.length - 1];
+      const u = (t - sg.start + sg.phase) % sg.len;                 // where this display is in its own round of the method
       let lo = 0, hi = sg.list.length - 1;
-      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (sg.starts[mid] <= t) lo = mid; else hi = mid - 1; }
-      return { seg: sg, pos: lo, i: sg.list[lo], until: now + (sg.starts[lo] + sg.durs[lo] - t) };
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (sg.starts[mid] <= u) lo = mid; else hi = mid - 1; }
+      const left = Math.min(sg.starts[lo] + sg.durs[lo] - u, sg.end - t);   // the method can end in the middle of a photo
+      return { seg: sg, pos: lo, i: sg.list[lo], until: now + Math.max(1, left) };
     }
     const nowMs = () => Date.now();
     function tickNow(force) {
@@ -1752,7 +1827,7 @@
         catch (err) { /* the window will offer a button instead */ }
         w.postMessage({ type: 'fullscreen', on: true }, '*');
       });
-      notice('Asked every display to go full screen. If one shows \u201CClick for full screen\u201D, click it once.');
+      notice('Asked every display to go full screen. Browsers only allow it after a click in each window, so click once anywhere in each display that shows \u201CClick for full screen\u201D.');
     }
 
     /* ---------- settings that are remembered ---------- */
@@ -1786,16 +1861,34 @@
       SYNC_IDS.forEach(id => { d[id] = SETTING_IDS[id] === 'check' ? $(id).checked : $(id).value; });
       return d;
     }
+    /* settings changed on this device are kept; the site's settings fill in everything else */
+    const OVER_KEY = 'pmf.over.v1';
+    let over = {};
+    try { over = JSON.parse(localStorage.getItem(OVER_KEY) || 'null') || {}; } catch (err) { over = {}; }
+    function saveOver() { try { localStorage.setItem(OVER_KEY, JSON.stringify(over)); } catch (err) { /* not remembered */ } }
+    function noteOverride(id) {
+      if (!SYNC_IDS.includes(id)) return;
+      const v = SETTING_IDS[id] === 'check' ? $(id).checked : $(id).value;
+      let sv = siteSync ? siteSync[id] : undefined;
+      if (siteSync && sv === undefined && id === 'intervalCustom') sv = '';
+      const same = sv !== undefined && (SETTING_IDS[id] === 'check' ? !!sv === v : String(sv) === String(v));
+      if (same) delete over[id]; else over[id] = 1;
+      saveOver(); showOver();
+    }
+    function showOver() {
+      const n = Object.keys(over).length;
+      $('useSiteSettings').style.display = n ? '' : 'none';
+      if (siteSync) $('syncNote').textContent = 'Using sync.json from this site' + (n ? ', except ' + n + ' setting' + (n === 1 ? '' : 's') + ' changed on this device.' : '.');
+    }
     function applySync(d) {
       if (!d || typeof d !== 'object') return false;
       SYNC_IDS.forEach(id => {
-        if (d[id] === undefined) return;
+        if (d[id] === undefined || over[id]) return;
         if (SETTING_IDS[id] === 'check') $(id).checked = !!d[id]; else $(id).value = d[id];
       });
       syncAnchor = Number(d.anchor) || DEFAULT_ANCHOR;
       siteSync = d;
-      updateLabels(); saveSettings(); pushUi(); pushLook();
-      $('syncNote').textContent = 'Using sync.json from this site.';
+      updateLabels(); saveSettings(); pushUi(); pushLook(); showOver();
       return true;
     }
     async function fetchSiteSync() {
@@ -1820,16 +1913,23 @@
     }
     function onSetting(e) {
       const id = e.target.id;
-      updateLabels(); saveSettings();
+      updateLabels(); saveSettings(); noteOverride(id);
       if (['uiScale', 'swapArrows', 'autoZoom', 'cMapBg'].includes(id)) pushUi();
       if (['cHorz', 'cVert', 'cPhotoBg'].includes(id)) { pushLook(); highlight(); pushMapShow(); }
       if (id === 'updEvery') restartUpdater();
       else if (SEQ_IDS.includes(id) && items.length) settle();
     }
     $('resetColors').onclick = () => {
-      Object.keys(COLOR_DEFAULTS).forEach(id => { $(id).value = COLOR_DEFAULTS[id]; });
+      Object.keys(COLOR_DEFAULTS).forEach(id => { $(id).value = COLOR_DEFAULTS[id]; noteOverride(id); });
       saveSettings(); pushUi(); pushLook(); highlight(); pushMapShow();
     };
+    function useSiteSettings() {
+      over = {}; saveOver();
+      if (siteSync) { applySync(siteSync); if (items.length) settle(); } else showOver();
+    }
+    // on mouse-down as well as click, so it still works when the click comes straight from a box that was being typed in
+    $('useSiteSettings').onmousedown = useSiteSettings;
+    $('useSiteSettings').onclick = useSiteSettings;
     $('dlSync').onclick = () => {
       const blob = new Blob([JSON.stringify(syncObject(), null, 1)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -1841,9 +1941,11 @@
     /* ---------- start ---------- */
     loadSettings();
     updateLabels();
+    $('useSiteSettings').style.display = 'none';
     Object.keys(SETTING_IDS).forEach(id => { $(id).addEventListener('input', onSetting); $(id).addEventListener('change', onSetting); });
     $('checkNow').onclick = () => checkForUpdates(true);
     $('openAll').onclick = openAllAndAssign;
+    $('openCombo').onclick = openCombo;
     $('fsAll').onclick = fullscreenAll;
     restore();
     recompute();
