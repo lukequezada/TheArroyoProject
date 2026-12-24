@@ -11,6 +11,9 @@ It creates:
     thumbs/       small copies for the control window and the map pins
     photos.json   the list the page reads: file names, coordinates and the date taken
 
+Run it again with any folder of new photos whenever you like. Photos already in photos.json are kept
+and never added twice (even if the folder or file name is different); only new photos are added.
+
 Then commit and push photos/, thumbs/ and photos.json together with index.html.
 
 Setup (once):
@@ -18,8 +21,10 @@ Setup (once):
     pip install pillow-heif      (only if you have iPhone HEIC photos)
 """
 import argparse
+import hashlib
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -88,13 +93,28 @@ def save(img, path, longest, quality):
     c.save(path, "JPEG", quality=quality, optimize=True, progressive=True)   # no EXIF is written
 
 
+def file_hash(path, cache, cache_key):
+    """A fingerprint of the original file's contents, so the same photo is recognised wherever it lives."""
+    if cache_key in cache:
+        return cache[cache_key]
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    cache[cache_key] = h.hexdigest()[:20]
+    return cache[cache_key]
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Prepare photos for Photo Map Frames.")
+    ap = argparse.ArgumentParser(description="Add photos to Photo Map Frames. Photos already in photos.json are kept and never added twice.")
     ap.add_argument("source", help="folder containing your original photos (subfolders are included)")
     ap.add_argument("--max", type=int, default=2400, help="longest side of the displayed photos, in pixels (default 2400)")
     ap.add_argument("--precision", type=int, default=5,
                     help="decimal places kept for coordinates (default 5; 2 is roughly a 1 km area)")
-    ap.add_argument("--force", action="store_true", help="recreate images that already exist")
+    ap.add_argument("--force", action="store_true",
+                    help="recreate the images and details of photos that are already in the set (they keep their place in the list)")
+    ap.add_argument("--fresh", action="store_true",
+                    help="ignore the existing photos.json and list only the photos in this folder (files already in photos/ and thumbs/ are not deleted)")
     ap.add_argument("--base-url", default="",
                     help="web address where you will upload the photos/ and thumbs/ folders, "
                          "for example https://photos.example.com  (leave out to serve them from the same site as index.html)")
@@ -112,48 +132,105 @@ def main():
     if not files:
         sys.exit("No photos found in that folder.")
 
+    # the photos already in the set are kept exactly as they are
+    manifest = out / "photos.json"
+    kept = []
+    if manifest.exists() and not args.fresh:
+        try:
+            kept = json.loads(manifest.read_text(encoding="utf-8")).get("photos", [])
+        except Exception as err:
+            sys.exit(f"photos.json is there but could not be read ({err}). Nothing was changed. "
+                     "Fix or rename it, or run again with --fresh to start a new list.")
+        shutil.copyfile(manifest, out / "photos.json.bak")        # a safety copy of the list as it was
+    by_id = {e["id"]: e for e in kept if e.get("id")}
+    legacy = {}                                                    # entries from older runs have no fingerprint yet
+    for e in kept:
+        if not e.get("id"):
+            legacy[(e.get("name"), e.get("taken"))] = e
+
+    stem_of = lambda e: Path(str(e.get("file", ""))).stem
+    used = {stem_of(e) for e in kept} | {f.stem for f in (out / "photos").glob("*.jpg")}
+
+    cache_file = out / ".pmf_hashes.json"
+    try:
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    except Exception:
+        cache = {}
+
     base = args.base_url.rstrip("/")
     prefix = base + "/" if base else ""
-    used, entries = set(), []
+    added, dupes, failed = 0, 0, 0
     for n, path in enumerate(files, 1):
         try:
+            st = path.stat()
+            h = file_hash(path, cache, f"{path}|{st.st_size}|{st.st_mtime_ns}")
+            existing = by_id.get(h)
+            if existing and not args.force:
+                dupes += 1
+                continue
             with Image.open(path) as im:
                 exif = im.getexif()
                 lat, lon = read_gps(exif)
                 taken = read_taken(exif)
-                stem = re.sub(r"[^A-Za-z0-9_-]+", "_", path.stem).strip("_") or "photo"
-                name, k = stem, 2
-                while name in used:
-                    name, k = f"{stem}_{k}", k + 1
-                used.add(name)
+                if not existing and not args.force:
+                    old = legacy.pop((path.name, taken), None)        # the same photo, added before fingerprints existed
+                    if old is not None:
+                        old["id"] = h
+                        by_id[h] = old
+                        dupes += 1
+                        continue
+                if existing:
+                    name = stem_of(existing)
+                else:
+                    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", path.stem).strip("_") or "photo"
+                    name, k = stem, 2
+                    while name in used:
+                        name, k = f"{stem}_{k}", k + 1
+                    used.add(name)
                 big, small = out / "photos" / f"{name}.jpg", out / "thumbs" / f"{name}.jpg"
-                if args.force or not (big.exists() and small.exists()):
-                    img = ImageOps.exif_transpose(im).convert("RGB")
-                    save(img, big, args.max, 85)
-                    save(img, small, 480, 80)
+                img = ImageOps.exif_transpose(im).convert("RGB")
+                save(img, big, args.max, 85)
+                save(img, small, 480, 80)
                 with Image.open(big) as done:
-                    w, h = done.size                      # size after rotating, so portrait vs landscape is right
+                    w, h2 = done.size                     # size after rotating, so portrait vs landscape is right
         except Exception as err:
             print(f"  skipped {path.name}: {err}")
+            failed += 1
             continue
-        entries.append({
+        entry = {
             "file": f"{prefix}photos/{name}.jpg",
             "thumb": f"{prefix}thumbs/{name}.jpg",
             "name": path.name,
+            "id": h,
             "lat": None if lat is None else round(lat, args.precision),
             "lon": None if lon is None else round(lon, args.precision),
             "taken": taken,
             "w": w,
-            "h": h,
-        })
+            "h": h2,
+        }
+        if existing:
+            kept[kept.index(existing)] = entry
+        else:
+            kept.append(entry)
+            added += 1
+        by_id[h] = entry
         print(f"  {n}/{len(files)}  {path.name}", end="\r")
 
-    entries.sort(key=lambda e: (e["taken"] is None, e["taken"] or "", e["name"]))
-    (out / "photos.json").write_text(json.dumps({"photos": entries}, indent=1), encoding="utf-8")
+    kept.sort(key=lambda e: (e.get("taken") is None, e.get("taken") or "", e.get("name") or ""))
+    manifest.write_text(json.dumps({"photos": kept}, indent=1), encoding="utf-8")
+    try:
+        cache_file.write_text(json.dumps(cache), encoding="utf-8")
+    except Exception:
+        pass
 
     size = sum(f.stat().st_size for d in ("photos", "thumbs") for f in (out / d).glob("*.jpg")) / 1e6
-    print(f"\nDone: {len(entries)} photos, {sum(e['lat'] is not None for e in entries)} with location, "
-          f"{sum(e['taken'] is not None for e in entries)} with date. photos/ and thumbs/ total {size:.0f} MB.")
+    print(f"\nAdded {added} new photo{'s' if added != 1 else ''}; {dupes} already in the set were skipped"
+          + (f"; {failed} could not be read" if failed else "") + ".")
+    print(f"The set now has {len(kept)} photos, {sum(e.get('lat') is not None for e in kept)} with location, "
+          f"{sum(e.get('taken') is not None for e in kept)} with date. photos/ and thumbs/ total {size:.0f} MB.")
+    missing = [e for e in kept if not (out / "photos" / (stem_of(e) + ".jpg")).exists()] if not base else []
+    if missing:
+        print(f"Note: {len(missing)} photos in the list have no file in photos/ here (kept in the list anyway).")
     if size > 900:
         print("Warning: GitHub Pages sites are limited to 1 GB. Try --max 1800 or use fewer photos.")
     if base:
