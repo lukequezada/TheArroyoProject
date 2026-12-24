@@ -83,8 +83,8 @@
   }
 
   /* ---------- Photo display ---------- */
-  #photo { position: fixed; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; }
-  #photo .layer { position: absolute; inset: 0; background: #000 center / contain no-repeat; opacity: 0;
+  #photo { position: fixed; inset: 0; background: var(--pbg, #000); display: flex; align-items: center; justify-content: center; }
+  #photo .layer { position: absolute; inset: 0; background: var(--pbg, #000) center / contain no-repeat; opacity: 0;
     image-orientation: from-image; }
   #photo .cap { z-index: 5; }
   input[type=range] { accent-color: var(--accent); width: 140px; }
@@ -102,11 +102,13 @@
 
   /* ---------- Map display ---------- */
   :root { --u: 1.75; }          /* size of the map screen's labels and pins, set from the control window */
-  #mapwrap { position: fixed; inset: 0; background: #0f1113; display: flex; align-items: center; justify-content: center; }
-  #stage { position: relative; aspect-ratio: var(--ar, 1.5); width: min(100vw, calc(100vh * var(--ar, 1.5))); }
+  #mapwrap { position: fixed; inset: 0; overflow: hidden; background: var(--mbg, #0f1113); display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: var(--ar, 1.5); width: min(100vw, calc(100vh * var(--ar, 1.5)));
+    transform-origin: 50% 50%; transition: transform 1.4s ease-in-out; }
   #mapImg { width: 100%; height: 100%; display: block; }
   .holder { position: absolute; width: 0; height: 0; transition: left 1.4s ease-in-out, top 1.4s ease-in-out; }
-  .scaler { transform: scale(var(--u)); transform-origin: 0 0; }
+  /* --pu is the size of pins and dots with the map's zoom taken out, so they stay the same size when the map zooms */
+  .scaler { transform: scale(var(--pu, var(--u))); transform-origin: 0 0; transition: transform 1.4s ease-in-out; }
   .pin { position: absolute; left: -13px; top: -31px; width: 26px; height: 26px; background: var(--c, #c8431f);
     border: 3px solid #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   .pin::after { content: ""; position: absolute; width: 8px; height: 8px; background: #fff; border-radius: 50%; top: 6px; left: 6px; }
@@ -120,8 +122,14 @@
     border-top: 13px solid var(--c, #c8431f); }
   #stage:not(.multi) .ppin { display: none; }
   #stage.multi .pin { display: none; }
-  #dots .mk.dot { width: calc(10px * var(--u)); height: calc(10px * var(--u));
-    border: calc(1.5px * var(--u)) solid rgba(255,255,255,.9); box-shadow: 0 0 calc(3px * var(--u)) rgba(0,0,0,.5); }
+  #dots .mk.dot { width: calc(10px * var(--pu, var(--u))); height: calc(10px * var(--pu, var(--u)));
+    border: calc(1.5px * var(--pu, var(--u))) solid rgba(255,255,255,.9); box-shadow: 0 0 calc(3px * var(--pu, var(--u))) rgba(0,0,0,.5);
+    transition: width 1.4s ease-in-out, height 1.4s ease-in-out; }
+  #methodbar { position: fixed; z-index: 20; left: calc(16px * var(--u)); right: calc(16px * var(--u)); top: calc(16px * var(--u));
+    display: flex; flex-wrap: wrap; gap: .7em 1em; justify-content: center; pointer-events: none; font-size: calc(15px * var(--u)); }
+  .pnl.meth { padding: .5em 1em; min-width: 11em; text-align: center; }
+  .pnl.meth .m { font-weight: 700; letter-spacing: .02em; }
+  .pnl.meth .n { font-size: .87em; opacity: .88; }
   #mapcap { position: fixed; left: calc(16px * var(--u)); right: calc(16px * var(--u)); bottom: calc(16px * var(--u));
     display: flex; flex-wrap: wrap; gap: .7em 1em; justify-content: center; pointer-events: none;
     font-size: calc(15px * var(--u)); }
@@ -149,10 +157,11 @@
   .settings p { margin: 0; color: var(--muted); font-size: 13px; }
   .settings .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .settings .ctl { display: flex; align-items: center; gap: 10px; }
+  .settings input[type=color] { width: 46px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
   .settings .val { min-width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
   .settings label.chk { display: flex; align-items: center; gap: 8px; }
   .note { color: var(--muted); font-size: 13px; }
-  @media (prefers-reduced-motion: reduce) { .holder { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .holder, #stage, .scaler, #dots .mk.dot { transition: none; } }
 </style>
 </head>
 <body>
@@ -181,10 +190,7 @@
     <span class="note" id="updStatus"></span>
   </div>
   <div class="bar">
-    <button id="prev" disabled aria-label="Previous photo">Previous</button>
-    <button id="play" disabled>Play slideshow</button>
-    <button id="next" disabled aria-label="Next photo">Next</button>
-    <label>Change every
+    <label>Base time per photo
       <select id="interval">
         <option value="5">5 seconds</option>
         <option value="10" selected>10 seconds</option>
@@ -193,9 +199,9 @@
         <option value="300">5 minutes</option>
       </select>
     </label>
-    <label title="Plays the timeline method in random order"><input type="checkbox" id="shuffle"> Shuffle</label>
-    <label><input type="checkbox" id="skipNoGps"> Skip photos without location</label>
-    <label title="Photos with a location that falls outside your map image. Needs the map to be set up."><input type="checkbox" id="skipOff"> Skip photos outside the map</label>
+    <label title="Shuffles the timeline method. Every device shuffles it the same way."><input type="checkbox" id="shuffle"> Shuffle</label>
+    <label><input type="checkbox" id="skipNoGps" checked> Skip photos without location</label>
+    <label title="Photos with a location that falls outside your map image. Needs the map to be set up."><input type="checkbox" id="skipOff" checked> Skip photos outside the map</label>
   </div>
   <details id="more">
     <summary>Timing, viewing methods, map screen and updates</summary>
@@ -223,7 +229,24 @@
         <h3>Map screen</h3>
         <label class="row"><span>Size of labels and pins</span><span class="ctl"><input type="range" id="uiScale" min="50" max="300" step="5" value="175"><span class="val" id="uiScaleVal"></span></span></label>
         <label class="chk"><input type="checkbox" id="swapArrows"> Swap the arrows</label>
+        <label class="chk"><input type="checkbox" id="autoZoom"> Zoom the map to the current location and past dots</label>
         <p>The arrow on each label points to the display it describes: left for the horizontal display and right for the vertical one.</p>
+      </div>
+      <div class="grp">
+        <h3>Colors</h3>
+        <label class="row"><span>Horizontal display</span><input type="color" id="cHorz" value="#c8431f"></label>
+        <label class="row"><span>Vertical display</span><input type="color" id="cVert" value="#1a7f77"></label>
+        <label class="row"><span>Map screen background</span><input type="color" id="cMapBg" value="#0f1113"></label>
+        <label class="row"><span>Photo screens background</span><input type="color" id="cPhotoBg" value="#000000"></label>
+        <button id="resetColors">Reset colors</button>
+        <p>A display&rsquo;s color tints its labels, pin and dots on the map. A second display of the same kind gets a shade turned from it.</p>
+      </div>
+      <div class="grp">
+        <h3>Keeping every device in step</h3>
+        <p>All displays follow one continuous sequence tied to the clock, so every device that shows the same website photos shows the same picture at the same moment: horizontal with horizontal, vertical with vertical. To control every device from GitHub, press the button, then add the downloaded file to your repository as <b>sync.json</b> next to index.html. Devices apply it when they check for updates.</p>
+        <button id="dlSync">Download sync settings</button>
+        <p id="syncNote"></p>
+        <p>Devices need their clocks set automatically (the default on most computers and phones) to stay within a second or so of each other.</p>
       </div>
       <div class="grp">
         <h3>Updates from your website</h3>
@@ -316,13 +339,14 @@
     <img id="mapImg" alt="Map">
     <div id="dots"></div>
   </div>
+  <div id="methodbar"></div>
   <div id="mapcap"><div class="pnl plain">Waiting for the control window…</div></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261224-0618";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261223-2321";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
@@ -345,6 +369,13 @@
     }
     return [h, s * 100, l * 100];
   }
+  function hslToHex(h, s, l) {
+    s /= 100; l /= 100;
+    const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    const x = v => Math.round(255 * v).toString(16).padStart(2, '0');
+    return '#' + x(f(0)) + x(f(8)) + x(f(4));
+  }
   /* trail dots on the map: t = 0 is the display's colour with no saturation, t = 1 is the full colour */
   function trailColor(hex, t) {
     const [h, s, l] = hexToHsl(hex);
@@ -363,9 +394,6 @@
     document.addEventListener('dblclick', toggleFs);
     document.addEventListener('keydown', e => {
       if (e.key === 'f' || e.key === 'F') toggleFs();
-      if (e.key === 'ArrowRight') send({ type: 'nav', delta: 1 });
-      if (e.key === 'ArrowLeft') send({ type: 'nav', delta: -1 });
-      if (e.key === ' ') { e.preventDefault(); send({ type: 'toggle' }); }
     });
     send({ type: 'ready', mode, slot, orient });
     setInterval(() => send({ type: 'hello', mode, slot, orient }), 2000);
@@ -417,7 +445,7 @@
   else if (mode === 'photo') {
     document.title = (orient === 'port' ? 'Vertical' : 'Horizontal') + ' photo display';
     displayCommon();
-    let files = [], urls = {}, cur = -1, top = -1, token = 0, doneTimer = null;
+    let files = [], urls = {}, cur = -1, top = -1, token = 0, doneTimer = null, swatch = colorFor(slot);
     const layers = [$('layerA'), $('layerB')];
 
     /* The new photo fades in on top of the old one. Both layers are full-screen and opaque black behind
@@ -450,6 +478,10 @@
       if (m.type === 'files') {
         Object.values(urls).forEach(URL.revokeObjectURL);
         urls = {}; files = m.files; cur = -1;
+      } else if (m.type === 'look') {
+        if (m.color) swatch = m.color;
+        if (m.bg) document.documentElement.style.setProperty('--pbg', m.bg);
+        const sws = $('photoCap').querySelector('.sw'); if (sws) sws.style.background = swatch;
       } else if (m.type === 'empty') {
         $('photoHint').textContent = m.text; $('photoHint').classList.remove('hidden');
       } else if (m.type === 'show') {
@@ -458,7 +490,7 @@
         cur = m.index;
         present(m.index, m.duration || 0);
         const capEl = $('photoCap'), sw = document.createElement('span');
-        sw.className = 'sw'; sw.style.background = colorFor(slot);
+        sw.className = 'sw'; sw.style.background = swatch;
         capEl.textContent = ''; capEl.append(sw, f.name);
       }
     });
@@ -467,11 +499,45 @@
   /* ===================== MAP DISPLAY ===================== */
   else if (mode === 'map') {
     displayCommon();
-    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap');
-    let pins = [], calibrated = false, lastShow = null, ui = { scale: 1.75, swap: false };
-    const holders = {};   // photo display number -> { el, placed, trail: [photo index], last }
-    const applyUi = () => document.documentElement.style.setProperty('--u', String(ui.scale));
-    applyUi();
+    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap'), bar = $('methodbar');
+    let pins = [], calibrated = false, lastShow = null, ui = { scale: 1.75, swap: false, zoom: false, bg: '#0f1113' };
+    const holders = {};   // photo display number -> { el, placed, trail: [photo index], last, color }
+    const METHOD_TEXT = {
+      timeline: ['Timeline', 'every photo, oldest first'], days: ['Days', 'one photo from every day'],
+      sweep: ['Sweep', 'across the map, north or south'], places: ['Places', 'one place at a time, over the years']
+    };
+    const root = document.documentElement;
+    function applyUi(z) {
+      root.style.setProperty('--u', String(ui.scale));
+      root.style.setProperty('--pu', String(ui.scale / (z || 1)));
+      root.style.setProperty('--mbg', ui.bg);
+    }
+    applyUi(1);
+
+    /* Automatic zoom: scale the map so the current pins and every dot on it fill the screen. */
+    function fitZoom() {
+      let z = 1, tx = 0, ty = 0;
+      if (ui.zoom && !stage.classList.contains('hidden') && stage.offsetWidth) {
+        const pts = [];
+        Object.keys(holders).forEach(k => {
+          holders[k].trail.forEach(i => { const p = pins[i]; if (p && p.on) pts.push(p); });
+          const c = pins[holders[k].last]; if (c && c.on) pts.push(c);
+        });
+        if (pts.length) {
+          const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+          const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys) - 0.03, y1 = Math.max(...ys);
+          const SW = stage.offsetWidth, SH = stage.offsetHeight, VW = window.innerWidth, VH = window.innerHeight;
+          const bw = Math.max(x1 - x0, 0.12), bh = Math.max(y1 - y0, 0.12), PAD = 1.5;
+          z = Math.min(6, Math.max(1, Math.min(VW / (bw * SW * PAD), VH / (bh * SH * PAD))));
+          tx = -z * ((x0 + x1) / 2 * SW - SW / 2); ty = -z * ((y0 + y1) / 2 * SH - SH / 2);
+          const mx = Math.max(0, (z * SW - VW) / 2), my = Math.max(0, (z * SH - VH) / 2);   // never show past the map's edge
+          tx = Math.max(-mx, Math.min(mx, tx)); ty = Math.max(-my, Math.min(my, ty));
+        }
+      }
+      stage.style.transform = 'translate(' + tx.toFixed(1) + 'px, ' + ty.toFixed(1) + 'px) scale(' + z.toFixed(3) + ')';
+      applyUi(z);
+    }
+    window.addEventListener('resize', fitZoom);
 
     function ensureHolder(n) {
       if (!holders[n]) {
@@ -479,7 +545,7 @@
         el.className = 'holder hidden';
         el.innerHTML = '<div class="scaler"><div class="pin"></div><div class="ppin"><div class="ph"></div></div></div>';
         stage.appendChild(el);
-        holders[n] = { el, placed: false, trail: [], last: null };
+        holders[n] = { el, placed: false, trail: [], last: null, color: '#c8431f' };
       }
       return holders[n];
     }
@@ -502,7 +568,7 @@
     function redrawTrails() {
       dotsEl.textContent = '';
       Object.keys(holders).forEach(k => {
-        const col = colorFor(Number(k));
+        const col = holders[k].color;
         const pts = holders[k].trail.map(i => pins[i]).filter(p => p && p.on);
         pts.forEach((p, j) => {
           const d = document.createElement('div');
@@ -516,14 +582,19 @@
     function showEntries(m) {
       lastShow = m;
       stage.classList.toggle('multi', !!m.multi);
-      cap.textContent = '';
+      cap.textContent = ''; bar.textContent = '';
       const keep = new Set();
       let trailChanged = false;
       m.entries.forEach(en => {
         keep.add(String(en.slot));
-        const color = colorFor(en.slot), h = ensureHolder(en.slot), p = pins[en.index];
+        const color = en.color || '#c8431f', h = ensureHolder(en.slot), p = pins[en.index];
+        if (h.color !== color) { h.color = color; trailChanged = true; }
         h.el.style.setProperty('--c', color);
-        if (h.last !== en.index) { h.last = en.index; h.trail.push(en.index); trailChanged = true; }
+        if (Array.isArray(en.trail)) {        // the control window says exactly which photos have been shown in this way
+          const t = h.trail;
+          if (t.length !== en.trail.length || t[t.length - 1] !== en.trail[en.trail.length - 1]) { h.trail = en.trail.slice(); trailChanged = true; }
+          h.last = en.index;
+        } else if (h.last !== en.index) { h.last = en.index; h.trail.push(en.index); trailChanged = true; }
         let where;
         if (!p || !p.on) {
           h.el.classList.add('hidden'); h.placed = false;
@@ -537,6 +608,13 @@
           if (en.thumb) h.el.querySelector('.ph').style.backgroundImage = 'url("' + en.thumb + '")';
           where = p.lat.toFixed(5) + ', ' + p.lon.toFixed(5);
         }
+        // top of the screen: how this display is going through the photos
+        const mt = METHOD_TEXT[en.method], mp = document.createElement('div');
+        mp.className = 'pnl meth'; mp.style.setProperty('--c', color);
+        mp.append(line('div', 'm', mt ? mt[0] : 'Preview'),
+                  line('div', 'n', mt ? mt[1] + (en.total ? ' \u00B7 ' + en.pos + ' of ' + en.total : '') : 'a photo you picked'));
+        bar.appendChild(mp);
+        // bottom of the screen: the photo itself
         const card = document.createElement('div');
         card.className = 'pnl info'; card.style.setProperty('--c', color);
         const body = document.createElement('div'); body.className = 'body';
@@ -556,29 +634,25 @@
       });
       Object.keys(holders).forEach(k => { if (!keep.has(k)) { holders[k].el.remove(); delete holders[k]; trailChanged = true; } });
       if (trailChanged) redrawTrails();
+      fitZoom();
     }
     window.addEventListener('message', e => {
       const m = e.data || {};
       if (m.type === 'mapimage') {
         img.onload = () => {
           stage.style.setProperty('--ar', img.naturalWidth / img.naturalHeight);
-          stage.classList.remove('hidden');
+          stage.classList.remove('hidden'); fitZoom();
         };
         img.src = m.url;
         cap.textContent = '';
       } else if (m.type === 'nomap') {
-        stage.classList.add('hidden');
+        stage.classList.add('hidden'); bar.textContent = '';
         message('No map image yet. Use \u201CSet up map\u201D in the control window.');
       } else if (m.type === 'pins') {
-        pins = m.pins; calibrated = m.calibrated; redrawTrails();
+        pins = m.pins; calibrated = m.calibrated; redrawTrails(); fitZoom();
       } else if (m.type === 'ui') {
-        ui = { scale: Number(m.scale) || 1.75, swap: !!m.swap }; applyUi();
-        if (lastShow) showEntries(lastShow);
-      } else if (m.type === 'trail-reset') {
-        Object.keys(holders).forEach(k => {
-          if (m.slot == null || Number(k) === Number(m.slot)) { holders[k].trail = []; holders[k].last = null; }
-        });
-        redrawTrails();
+        ui = { scale: Number(m.scale) || 1.75, swap: !!m.swap, zoom: !!m.zoom, bg: m.bg || '#0f1113' };
+        if (lastShow) showEntries(lastShow); else fitZoom();
       } else if (m.type === 'show') {
         showEntries(m);
       }
@@ -597,9 +671,12 @@
     const slotShown = {};           // display number -> photo index it is showing
     const slotOrient = {};          // display number -> 'land' or 'port'
     const lastSent = {};            // display number -> photo index it was last told to show
-    const plan = {};                // display number -> { method, list of photo indexes, pos, count }
-    const slotTimers = {}, schedIdx = {};
-    let playing = false, resumePlay = false, plansStale = false;
+    const slotInfo = {};            // display number -> { method, pos, total, trail } for the photo it is showing
+    const slotHold = {};            // display number -> { i, until }: a photo picked from the grid, shown for a short while
+    const seqs = {};                // display number -> its sequence (rebuilt when anything that shapes it changes)
+    let seqVersion = 0, tickTimer = null, nextDue = 0, peekIndex = null, lastSyncText = null;
+    const DEFAULT_ANCHOR = Date.UTC(2026, 0, 1);
+    let syncAnchor = DEFAULT_ANCHOR;
     let lastManifestText = null, lastMapText = null, reloading = false, noticeTimer = null;
     const METHODS = ['timeline', 'days', 'sweep', 'places'];
     const METHOD_IDS = { timeline: 'mTimeline', days: 'mDays', sweep: 'mSweep', places: 'mPlaces' };
@@ -611,8 +688,8 @@
 
     /* ---------- windows ---------- */
     function forgetSlot(k) {
-      delete photoWins[k]; delete slotOrient[k]; delete lastSent[k]; delete plan[k]; delete slotShown[k];
-      clearTimeout(slotTimers[k]); delete slotTimers[k]; delete schedIdx[k];
+      delete photoWins[k]; delete slotOrient[k]; delete lastSent[k]; delete slotShown[k];
+      delete slotInfo[k]; delete slotHold[k]; delete seqs[k];
     }
     function liveSlots() {
       Object.keys(photoWins).forEach(k => { if (photoWins[k].closed) forgetSlot(k); });
@@ -665,13 +742,25 @@
         im.src = it.thumb;
       });
     }
+    function slotColor(sl) {
+      const o = slotOrient[sl] === 'port' ? 'port' : 'land';
+      const base = $(o === 'port' ? 'cVert' : 'cHorz').value || '#888888';
+      const r = rankOf(sl);
+      if (!r) return base;
+      const [h, sat, l] = hexToHsl(base);
+      return hslToHex((h + 45 * r) % 360, sat, l);
+    }
+    function pushLook(sl) {
+      (sl ? [sl] : liveSlots()).forEach(k => postPhoto(k, { type: 'look', color: slotColor(k), bg: $('cPhotoBg').value }));
+    }
     function pushMapShow() {
       if (!shown.length) return;
       const slots = activeSlots().filter(sl => slotShown[sl] != null), multi = slots.length > 1, tok = ++showToken;
       Promise.all(slots.map(async sl => {
-        const it = items[slotShown[sl]];
+        const it = items[slotShown[sl]], inf = slotInfo[sl] || {};
         return { slot: sl, index: slotShown[sl], name: it.file.name, hasGps: it.lat != null, ts: it.ts,
-                 orient: slotOrient[sl] || null, thumb: multi ? await smallThumb(it) : null };
+                 orient: slotOrient[sl] || null, color: slotColor(sl), method: inf.method || null, pos: inf.pos, total: inf.total,
+                 trail: inf.trail || null, thumb: multi ? await smallThumb(it) : null };
       })).then(entries => { if (tok === showToken) post('map', { type: 'show', multi, entries }); });
     }
     /* Fade length grows with the time between the two photos: under a minute is nearly instant,
@@ -700,13 +789,13 @@
           return;
         }
         const prev = lastSent[sl];
-        const duration = prev == null || prev === i ? 0 : transitionMs(items[prev], items[i], playing ? dwellMs(i) : 0);
+        const duration = prev == null || prev === i ? 0 : transitionMs(items[prev], items[i], dwellMs(i));
         lastSent[sl] = i;
         postPhoto(sl, { type: 'show', index: i, duration });
       });
       pushMapShow();
     }
-    function pushUi() { post('map', { type: 'ui', scale: Number($('uiScale').value) / 100, swap: $('swapArrows').checked }); }
+    function pushUi() { post('map', { type: 'ui', scale: Number($('uiScale').value) / 100, swap: $('swapArrows').checked, zoom: $('autoZoom').checked, bg: $('cMapBg').value }); }
     function pushMapImage() { post('map', S.img ? { type: 'mapimage', url: S.img.url } : { type: 'nomap' }); }
     function pushPins() {
       post('map', { type: 'pins', pins: items.map(i => i.pin || null), calibrated: !!projector });
@@ -715,7 +804,7 @@
     function syncAll() {
       const files = items.map(i => i.file);
       liveSlots().forEach(s => postPhoto(s, { type: 'files', files }));
-      sendShow(); pushUi(); pushMapImage(); pushPins();
+      pushLook(); sendShow(); pushUi(); pushMapImage(); pushPins();
     }
     window.addEventListener('message', e => {
       let m = e.data || {};
@@ -728,13 +817,13 @@
         photoWins[m.slot] = e.source; slotOrient[m.slot] = m.orient === 'port' ? 'port' : 'land';
         updateOpenButton(); delete lastSent[m.slot];
         postPhoto(m.slot, { type: 'files', files: items.map(i => i.file) });
+        pushLook(m.slot);
         settle();
       } else if (m.type === 'ready') {
         wins.map = e.source; pushUi(); pushMapImage(); pushPins();
       } else if (m.type === 'closed' && m.mode === 'photo') {
         forgetSlot(m.slot); updateOpenButton(); settle();
-      } else if (m.type === 'nav') step(m.delta);
-      else if (m.type === 'toggle') togglePlay();
+      }
     });
     function prune() {
       const before = Object.keys(photoWins).length;
@@ -787,6 +876,7 @@
     function afterMapChange(fromSite) {
       if (!fromSite) S.src = 'local';
       recompute(); save(); renderSetup(); updateTags(); pushMapImage(); pushPins();
+      if (items.length) settle();
     }
 
     /* ---------- photo loading ---------- */
@@ -798,14 +888,9 @@
     $('openLand').onclick = () => openDisplay('photo', 'land');
     $('openPort').onclick = () => openDisplay('photo', 'port');
     $('openMap').onclick = () => openDisplay('map');
-    $('prev').onclick = () => step(-1);
-    $('next').onclick = () => step(1);
-    $('play').onclick = togglePlay;
     document.addEventListener('keydown', e => {
       if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
       if (e.key === 'Escape') $('setup').classList.add('hidden');
-      if (e.key === 'ArrowRight') step(1);
-      if (e.key === 'ArrowLeft') step(-1);
     });
 
     function exifTime(v) {          // "2023:07:15 15:32:10" -> local wall-clock timestamp
@@ -858,7 +943,7 @@
       const pos = new Map(items.map((it, i) => [it.key, i]));
       Object.keys(shownKeys).forEach(sl => { slotShown[sl] = pos.get(shownKeys[sl]); });
       Object.keys(lastSent).forEach(k => delete lastSent[k]);
-      plansStale = true; deriveSets(); post('map', { type: 'trail-reset' });
+      deriveSets();
       recompute(); render();
     }
     function load(fileList) {                  // one load at a time, so the same photo cannot be added twice
@@ -908,16 +993,15 @@
       updateStatus();
     }
     function clearPhotos() {
-      stop();
       items.forEach(i => { if (i.file instanceof File) URL.revokeObjectURL(i.thumb); });
-      items = []; index = -1; shown = []; loadNote = '';
+      items = []; index = -1; shown = []; loadNote = ''; peekIndex = null;
       Object.keys(slotShown).forEach(k => delete slotShown[k]);
       Object.keys(lastSent).forEach(k => delete lastSent[k]);
-      Object.keys(plan).forEach(k => delete plan[k]);
-      deriveSets(); render(); post('map', { type: 'trail-reset' }); syncAll();
+      Object.keys(slotInfo).forEach(k => delete slotInfo[k]);
+      deriveSets(); invalidateSeq(); render(); syncAll();
     }
 
-    /* ---------- navigation: each display has its own plan and its own clock ---------- */
+    /* ---------- navigation: one continuous sequence tied to the clock ---------- */
     function deriveSets() {          // chronological order, burst detection and places, rebuilt when the photos change
       chrono = items.map((_, i) => i).sort((a, b) => {
         const ta = items[a].ts, tb = items[b].ts;
@@ -957,32 +1041,41 @@
     }
     const skipOk = i => (!$('skipNoGps').checked || items[i].lat != null) &&
                         (!$('skipOff').checked || !(items[i].pin && !items[i].pin.on));
-    const fits = (i, sl) => {          // does photo i suit display sl? (square photos suit both)
-      const o = slotOrient[sl], sh = items[i].shape;
-      return !o || !sh || sh === 'sq' || sh === o;
-    };
-    const eligibleFor = (i, sl) => skipOk(i) && fits(i, sl);
+    const fitsO = (i, o) => { const sh = items[i].shape; return !o || !sh || sh === 'sq' || sh === o; };   // square photos suit both
+    const fits = (i, sl) => fitsO(i, slotOrient[sl]);
+    const okFor = (i, o) => skipOk(i) && fitsO(i, o);
     function activeSlots() { const l = liveSlots(); return l.length ? l : [1]; }
 
-    const shuffled = list => {
+
+    /* Small seeded random numbers: every device makes the same "random" choices. */
+    function xmur3(str) {
+      let h = 1779033703 ^ str.length;
+      for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+      return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return (h ^= h >>> 16) >>> 0; };
+    }
+    function mulberry32(a) {
+      return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+                     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    }
+    const rngFor = str => mulberry32(xmur3(str)());
+    const shuffled = (list, rng) => {
       const a = list.slice();
-      for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+      for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
       return a;
     };
-    const pickOne = arr => arr[Math.floor(Math.random() * arr.length)];
+    const pickOne = (arr, rng) => arr[Math.floor(rng() * arr.length)];
     const dayKey = ts => { const d = new Date(ts); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
     function enabledMethods() {
       const on = METHODS.filter(m => $(METHOD_IDS[m]).checked);
       return on.length ? on : ['timeline'];
     }
-    function nextMethod(m) { const on = enabledMethods(); return on[(on.indexOf(m) + 1) % on.length]; }
 
     /* Sweep: start at a random place, go to the closest other place, then keep going the way that step went
        (north or south), always to the closest place further along, until there is nothing left that way. */
-    function sweepPlan(okIdx) {
+    function sweepPlan(ok, rng) {
       const spots = [];
-      places.forEach(pl => { const c = pl.idx.filter(okIdx); if (c.length) spots.push({ lat: pl.lat, lon: pl.lon, pick: c }); });
-      if (spots.length < 2) return spots.map(sp => pickOne(sp.pick));
+      places.forEach(pl => { const c = pl.idx.filter(ok); if (c.length) spots.push({ lat: pl.lat, lon: pl.lon, pick: c }); });
+      if (spots.length < 2) return spots.map(sp => pickOne(sp.pick, rng));
       const left = spots.slice();
       const nearest = (from, cand) => {
         let best = null, bd = Infinity;
@@ -991,99 +1084,47 @@
       };
       const take = sp => { left.splice(left.indexOf(sp), 1); return sp; };
       const out = [];
-      let cur = take(pickOne(left));
-      out.push(pickOne(cur.pick));
+      let cur = take(pickOne(left, rng));
+      out.push(pickOne(cur.pick, rng));
       const first = take(nearest(cur, left));
-      out.push(pickOne(first.pick));
-      const dir = first.lat > cur.lat ? 1 : first.lat < cur.lat ? -1 : (Math.random() < 0.5 ? 1 : -1);
+      out.push(pickOne(first.pick, rng));
+      const dir = first.lat > cur.lat ? 1 : first.lat < cur.lat ? -1 : (rng() < 0.5 ? 1 : -1);
       cur = first;
       for (;;) {
         const ahead = left.filter(sp => dir > 0 ? sp.lat > cur.lat : sp.lat < cur.lat);
         if (!ahead.length) break;
         cur = take(nearest(cur, ahead));
-        out.push(pickOne(cur.pick));
+        out.push(pickOne(cur.pick, rng));
       }
       return out;
     }
     /* Places: places that were photographed more than once, one place at a time, oldest photo first */
-    function placesPlan(okIdx) {
-      const groups = places.map(pl => pl.idx.filter(okIdx)).filter(g => g.length >= 2);
+    function placesPlan(ok, rng) {
+      const groups = places.map(pl => pl.idx.filter(ok)).filter(g => g.length >= 2);
       const out = [];
-      shuffled(groups).forEach(g => {
+      shuffled(groups, rng).forEach(g => {
         const pick = g.length > 20 ? Array.from({ length: 20 }, (_, k) => g[Math.round(k * (g.length - 1) / 19)]) : g;
         out.push(...pick);
       });
       return out;
     }
-    function buildPlan(sl, m) {
-      const okIdx = i => eligibleFor(i, sl);
-      if (m === 'timeline') { const list = chrono.filter(okIdx); return $('shuffle').checked ? shuffled(list) : list; }
+    function buildPlan(o, m, rng) {
+      const ok = i => okFor(i, o);
+      if (m === 'timeline') { const list = chrono.filter(ok); return $('shuffle').checked ? shuffled(list, rng) : list; }
       if (m === 'days') {                // Map keeps its keys in the order they were added, which is oldest day first
         const byDay = new Map();
         chrono.forEach(i => {
           const t = items[i].ts;
-          if (t == null || !okIdx(i)) return;
+          if (t == null || !ok(i)) return;
           const d = dayKey(t);
           if (!byDay.has(d)) byDay.set(d, []);
           byDay.get(d).push(i);
         });
-        return Array.from(byDay.values()).map(pickOne);
+        return Array.from(byDay.values()).map(g => pickOne(g, rng));
       }
-      if (m === 'sweep') return sweepPlan(okIdx);
-      if (m === 'places') return placesPlan(okIdx);
+      if (m === 'sweep') return sweepPlan(ok, rng);
+      if (m === 'places') return placesPlan(ok, rng);
       return [];
-    }
-    function timelineStart(sl, list) {   // a new display starts in the middle of the biggest gap between the others
-      if ($('shuffle').checked) return 0;
-      const others = activeSlots().filter(o => o !== sl && slotShown[o] != null && rank[slotShown[o]] != null).map(o => rank[slotShown[o]]);
-      if (!others.length) return 0;
-      const len = items.length, pts = Array.from(new Set(others)).sort((x, y) => x - y);
-      let best = -1, mid = 0;
-      pts.forEach((t, k) => {
-        const nx = pts[(k + 1) % pts.length];
-        const gap = ((((nx - t) % len) + len) % len) || len;
-        if (gap > best) { best = gap; mid = (t + Math.floor(gap / 2)) % len; }
-      });
-      const k = list.findIndex(i => rank[i] >= mid);
-      return k < 0 ? 0 : k;
-    }
-    function resetTrail(sl) { post('map', { type: 'trail-reset', slot: sl }); }
-    function startPlan(sl, from) {       // begin a way of going through the photos; skip ways with nothing for this display
-      const on = enabledMethods(), k = Math.max(0, on.indexOf(from));
-      resetTrail(sl);
-      for (let t = 0; t < on.length; t++) {
-        const m = on[(k + t) % on.length], list = buildPlan(sl, m);
-        if (list.length) {
-          const pos = m === 'timeline' ? timelineStart(sl, list) : 0;
-          plan[sl] = { method: m, list, pos, count: 0 };
-          slotShown[sl] = list[pos];
-          return true;
-        }
-      }
-      plan[sl] = null; slotShown[sl] = null;
-      return false;
-    }
-    function replan(sl) {                // the photos or the filters changed: rebuild the list, keep the place if possible
-      const p = plan[sl];
-      if (!p) { startPlan(sl, enabledMethods()[0]); return; }
-      const list = buildPlan(sl, p.method);
-      if (!list.length) { startPlan(sl, nextMethod(p.method)); return; }
-      let k = list.indexOf(slotShown[sl]);
-      if (k < 0) { k = 0; slotShown[sl] = list[0]; }
-      plan[sl] = { method: p.method, list, pos: k, count: Math.min(p.count, list.length - 1) };
-    }
-    function stepPlan(sl, delta) {
-      const p = plan[sl];
-      if (!p || !p.list.length) { startPlan(sl, enabledMethods()[0]); return; }
-      const n = p.list.length;
-      if (delta > 0) {
-        if (++p.count >= n) { startPlan(sl, nextMethod(p.method)); return; }    // all the way through: next way
-        p.pos = (p.pos + 1) % n;
-      } else {
-        p.count = Math.max(0, p.count - 1);
-        p.pos = (p.pos - 1 + n) % n;
-      }
-      slotShown[sl] = p.list[p.pos];
     }
 
     /* how long a photo stays: burst shots and other quick neighbours are short, lone photos a little longer */
@@ -1096,64 +1137,96 @@
       return 1 + (Number($('dwellVar').value) / 100) * (target - 1);
     }
     function dwellMs(i) { return Math.max(1500, Math.round(Number($('interval').value) * 1000 * dwellFactor(i))); }
-    /* Each display has its own clock. A little random variation (and a staggered start) keeps displays from
-       drifting into step when their photos happen to have the same timing. */
-    function schedule(sl, stagger) {
-      clearTimeout(slotTimers[sl]); delete slotTimers[sl];
-      schedIdx[sl] = slotShown[sl];
-      if (!playing || slotShown[sl] == null) return;
-      const wait = Math.max(1200, dwellMs(slotShown[sl]) * (0.9 + Math.random() * 0.2) * (stagger || 1));
-      slotTimers[sl] = setTimeout(() => { delete slotTimers[sl]; stepPlan(sl, 1); refresh(); }, wait);
+    /* Each display (the first horizontal, the first vertical, a second horizontal, ...) has its own endless sequence:
+       the enabled ways go one after another, every photo with its own time on screen. Where the sequence is right now
+       is worked out from the clock alone, so every device that has the same photos and settings shows the same picture. */
+    const phaseOf = (o, rank) => ((o === 'port' ? 0.5 : 0) + (rank * 0.6180339887) % 1) % 1;   // different starting places
+    function rankOf(sl) { const o = slotOrient[sl]; return liveSlots().filter(k => slotOrient[k] === o && k < sl).length; }
+    function invalidateSeq() { seqVersion++; }
+    function buildSeq(o, rank) {
+      const segs = [];
+      let total = 0;
+      enabledMethods().forEach(m => {
+        const list = buildPlan(o, m, rngFor(['pmf', o || 'any', rank, m, $('shuffle').checked ? 's' : 'o'].join('|')));
+        if (!list.length) return;
+        const starts = [], durs = [], start = total;
+        list.forEach(i => { const d = dwellMs(i); starts.push(total); durs.push(d); total += d; });
+        segs.push({ method: m, list, starts, durs, start, end: total });
+      });
+      return { segs, total, o, rank, v: seqVersion, offset: phaseOf(o, rank) * total };
     }
-    function start() {
-      playing = true; $('play').textContent = 'Pause slideshow'; saveSettings();
-      activeSlots().forEach((sl, k) => schedule(sl, 1 - 0.3 * k));
+    function getSeq(sl) {
+      const o = slotOrient[sl] || null, rank = rankOf(sl), c = seqs[sl];
+      if (c && c.v === seqVersion && c.o === o && c.rank === rank) return c;
+      return (seqs[sl] = buildSeq(o, rank));
     }
-    function stop() {
-      playing = false; $('play').textContent = 'Play slideshow';
-      Object.keys(slotTimers).forEach(k => { clearTimeout(slotTimers[k]); delete slotTimers[k]; });
-      saveSettings();
+    function locate(seq, now) {
+      if (!seq || !seq.total) return null;
+      const t = (((now - syncAnchor + seq.offset) % seq.total) + seq.total) % seq.total;
+      const sg = seq.segs.find(g => t < g.end) || seq.segs[seq.segs.length - 1];
+      let lo = 0, hi = sg.list.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (sg.starts[mid] <= t) lo = mid; else hi = mid - 1; }
+      return { seg: sg, pos: lo, i: sg.list[lo], until: now + (sg.starts[lo] + sg.durs[lo] - t) };
     }
-    function togglePlay() { if (!items.length) return; resumePlay = false; playing ? stop() : start(); }
-
-    function settle() {            // give every open display a suitable photo and plan, then show them
+    const nowMs = () => Date.now();
+    function tickNow(force) {
+      clearTimeout(tickTimer); tickTimer = null;
+      if (!items.length) return;
+      const now = nowMs();
+      let nextAt = now + 5000, changed = !!force;
+      activeSlots().forEach(sl => {
+        let i = null, info = null, until = now + 5000;
+        const hold = slotHold[sl];
+        if (hold && hold.until > now) { i = hold.i; until = hold.until; info = { method: null }; }
+        else {
+          if (hold) { delete slotHold[sl]; if (peekIndex === hold.i) peekIndex = null; }
+          const loc = locate(getSeq(sl), now);
+          if (loc) {
+            i = loc.i; until = loc.until;
+            info = { method: loc.seg.method, pos: loc.pos + 1, total: loc.seg.list.length, trail: loc.seg.list.slice(0, loc.pos + 1) };
+          }
+        }
+        const prev = slotInfo[sl];
+        if (slotShown[sl] !== i || !prev || prev.method !== (info && info.method) || (info && prev.pos !== info.pos)) changed = true;
+        slotShown[sl] = i; slotInfo[sl] = info;
+        nextAt = Math.min(nextAt, until);
+      });
+      nextDue = nextAt;
+      if (changed) refresh();
+      tickTimer = setTimeout(() => tickNow(), Math.max(40, nextAt - nowMs()) + 15);
+    }
+    /* A hidden window can have its timers slowed right down by the browser; a worker keeps time reliably. */
+    function startHeartbeat() {
+      const fire = () => { if (items.length && nowMs() >= nextDue + 30) tickNow(); };
+      try {
+        const w = new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},400)'], { type: 'text/javascript' })));
+        w.onmessage = fire;
+      } catch (err) { setInterval(fire, 400); }
+    }
+    function settle() {            // something changed: rebuild every display's sequence and show where it is now
       if (!items.length) return;
       const act = activeSlots();
       Object.keys(slotShown).forEach(k => {
-        if (!act.includes(Number(k))) { delete slotShown[k]; delete plan[k]; clearTimeout(slotTimers[k]); delete slotTimers[k]; delete schedIdx[k]; }
+        if (!act.includes(Number(k))) { delete slotShown[k]; delete slotInfo[k]; delete slotHold[k]; delete seqs[k]; }
       });
-      act.forEach(sl => {
-        const cur = slotShown[sl];
-        if (!plan[sl] || cur == null || cur >= items.length || !fits(cur, sl)) startPlan(sl, enabledMethods()[0]);
-        else if (plansStale) replan(sl);
-      });
-      plansStale = false;
-      refresh();
+      invalidateSeq();
+      tickNow(true);
     }
     function refresh() {
       shown = activeSlots().map(sl => slotShown[sl]).filter(v => v != null);
-      index = shown.length ? shown[0] : -1;
+      index = peekIndex != null ? peekIndex : (shown.length ? shown[0] : -1);
       sendShow(); highlight(); updateStatus(); renderRefPhoto();
-      if (resumePlay && items.length && !playing) { resumePlay = false; start(); }
-      if (playing) activeSlots().forEach(sl => { if (slotTimers[sl] == null || schedIdx[sl] !== slotShown[sl]) schedule(sl); });
     }
-    function step(delta) {          // Previous / Next move every display one photo
-      if (!items.length) return;
-      if (!shown.length) { settle(); return; }
-      activeSlots().forEach(sl => stepPlan(sl, delta));
-      refresh();
-    }
-    function go(i) {                // show photo i on the first display that suits it; the others keep their place
+    function go(i) {                // a photo picked in the grid: shown on the first display that suits it for half a minute
       const sl = activeSlots().find(s => fits(i, s));
       if (sl == null) {
         $('status').textContent = 'Open a ' + (items[i].shape === 'port' ? 'vertical' : 'horizontal') + ' display to show that photo.';
         setTimeout(updateStatus, 3000);
         return;
       }
-      if (!plan[sl]) startPlan(sl, enabledMethods()[0]);
-      slotShown[sl] = i;
-      const p = plan[sl]; if (p) { const k = p.list.indexOf(i); if (k >= 0) p.pos = k; }
-      settle();
+      slotHold[sl] = { i, until: nowMs() + 30000 };
+      peekIndex = i;
+      tickNow(true);
     }
     function highlight() {
       const thumbs = document.querySelectorAll('.thumb'), slots = activeSlots();
@@ -1165,14 +1238,15 @@
       slots.forEach(sl => {
         const t = thumbs[slotShown[sl]];
         if (slotShown[sl] == null || !t) return;
-        t.classList.add('current'); t.style.borderColor = colorFor(sl);
+        t.classList.add('current'); t.style.borderColor = slotColor(sl);
         if (multi) {
           const b = document.createElement('span'); b.className = 'badge';
-          b.style.background = colorFor(sl); t.appendChild(b);
+          b.style.background = slotColor(sl); t.appendChild(b);
         }
       });
       const cur = thumbs[index]; if (cur) cur.scrollIntoView({ block: 'nearest' });
     }
+
 
     /* ---------- grid + status ---------- */
     function tagFor(it) {
@@ -1202,7 +1276,7 @@
       const grid = $('grid');
       grid.textContent = '';
       const has = items.length > 0;
-      ['prev', 'next', 'play', 'clear'].forEach(id => $(id).disabled = !has);
+      $('clear').disabled = !has;
       if (!has) {
         grid.innerHTML = '<div class="empty"><p><b>No photos loaded yet.</b></p>' +
           '<p>Choose photos or a folder, then use Set up map to add your own map image. ' +
@@ -1500,8 +1574,8 @@
       const pos = new Map(items.map((it, i) => [it.key, i]));
       Object.keys(slotShown).forEach(sl => { slotShown[sl] = shownKeys[sl] != null ? pos.get(shownKeys[sl]) : null; });
       Object.keys(lastSent).forEach(k => delete lastSent[k]);
-      plansStale = true; deriveSets(); recompute(); render();
-      post('map', { type: 'trail-reset' }); syncAll(); settle();
+      deriveSets(); recompute(); render();
+      syncAll(); settle();
       return true;
     }
     async function loadManifest() {
@@ -1548,6 +1622,8 @@
           lastMapText = S.siteText; S.site = d;
           if (!S.img || S.src !== 'local') { applyMap(d, 'site'); afterMapChange(true); changes.push('map'); } else renderSetup();
         }
+        const sy = await fetchSiteSync();
+        if (sy && sy.text !== lastSyncText) { lastSyncText = sy.text; applySync(sy.d); if (items.length) settle(); changes.push('settings'); }
         const rc = await fetch(base, { cache: 'no-cache' });
         if (rc.ok) {
           const m = (await rc.text()).match(/BUILD = "([^"]+)"/);
@@ -1618,8 +1694,10 @@
     /* ---------- settings that are remembered ---------- */
     const SETTING_IDS = { interval: 'value', shuffle: 'check', skipNoGps: 'check', skipOff: 'check', fade: 'value', fadeVar: 'value',
       dwellVar: 'value', mTimeline: 'check', mDays: 'check', mSweep: 'check', mPlaces: 'check', uiScale: 'value',
-      swapArrows: 'check', updEvery: 'value' };
-    const SETTINGS_KEY = 'pmf.settings.v2';
+      swapArrows: 'check', autoZoom: 'check', cHorz: 'value', cVert: 'value', cMapBg: 'value', cPhotoBg: 'value', updEvery: 'value' };
+    const SEQ_IDS = ['interval', 'dwellVar', 'shuffle', 'skipNoGps', 'skipOff', 'mTimeline', 'mDays', 'mSweep', 'mPlaces'];
+    const COLOR_DEFAULTS = { cHorz: '#c8431f', cVert: '#1a7f77', cMapBg: '#0f1113', cPhotoBg: '#000000' };
+    const SETTINGS_KEY = 'pmf.settings.v3';
     function loadSettings() {
       let d = {};
       try { d = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null') || {}; } catch (err) { d = {}; }
@@ -1633,9 +1711,40 @@
       try {
         const d = {};
         Object.keys(SETTING_IDS).forEach(id => { d[id] = SETTING_IDS[id] === 'check' ? $(id).checked : $(id).value; });
-        d.playing = playing || resumePlay;
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(d));
       } catch (err) { /* not remembered */ }
+    }
+
+    /* ---------- sync.json: the same settings on every device, from the website ---------- */
+    const SYNC_IDS = Object.keys(SETTING_IDS).filter(id => id !== 'updEvery');
+    function syncObject() {
+      const d = { v: 1, anchor: syncAnchor };
+      SYNC_IDS.forEach(id => { d[id] = SETTING_IDS[id] === 'check' ? $(id).checked : $(id).value; });
+      return d;
+    }
+    function applySync(d) {
+      if (!d || typeof d !== 'object') return false;
+      SYNC_IDS.forEach(id => {
+        if (d[id] === undefined) return;
+        if (SETTING_IDS[id] === 'check') $(id).checked = !!d[id]; else $(id).value = d[id];
+      });
+      syncAnchor = Number(d.anchor) || DEFAULT_ANCHOR;
+      updateLabels(); saveSettings(); pushUi(); pushLook();
+      $('syncNote').textContent = 'Using sync.json from this site.';
+      return true;
+    }
+    async function fetchSiteSync() {
+      try {
+        const r = await fetch(new URL('sync.json', location.href).href, { cache: 'no-cache' });
+        if (!r.ok) return null;
+        const text = await r.text(), d = JSON.parse(text);
+        return d && d.v === 1 ? { text, d } : null;
+      } catch (err) { return null; }
+    }
+    async function loadSiteSync() {
+      const r = await fetchSiteSync();
+      if (r) { lastSyncText = r.text; applySync(r.d); }
+      else $('syncNote').textContent = 'No sync.json found on this site, so this device uses its own settings.';
     }
     function updateLabels() {
       const f = Number($('fade').value);
@@ -1647,21 +1756,25 @@
     function onSetting(e) {
       const id = e.target.id;
       updateLabels(); saveSettings();
-      if (id === 'uiScale' || id === 'swapArrows') pushUi();
-      else if (id === 'updEvery') restartUpdater();
-      else if (id === 'interval' || id === 'dwellVar') { if (playing) activeSlots().forEach(sl => schedule(sl)); }
-      else if (id === 'shuffle' || id === 'skipNoGps' || id === 'skipOff') { plansStale = true; if (items.length) settle(); }
-      else if (Object.values(METHOD_IDS).includes(id)) {
-        if (!items.length) return;
-        const on = enabledMethods();       // a display that is in a way you just turned off moves on to the next one
-        activeSlots().forEach(sl => { const p = plan[sl]; if (!p || !on.includes(p.method)) startPlan(sl, on[0]); });
-        refresh();
-      }
+      if (['uiScale', 'swapArrows', 'autoZoom', 'cMapBg'].includes(id)) pushUi();
+      if (['cHorz', 'cVert', 'cPhotoBg'].includes(id)) { pushLook(); highlight(); pushMapShow(); }
+      if (id === 'updEvery') restartUpdater();
+      else if (SEQ_IDS.includes(id) && items.length) settle();
     }
+    $('resetColors').onclick = () => {
+      Object.keys(COLOR_DEFAULTS).forEach(id => { $(id).value = COLOR_DEFAULTS[id]; });
+      saveSettings(); pushUi(); pushLook(); highlight(); pushMapShow();
+    };
+    $('dlSync').onclick = () => {
+      const blob = new Blob([JSON.stringify(syncObject(), null, 1)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'sync.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
 
     /* ---------- start ---------- */
-    const saved = loadSettings();
-    resumePlay = !!saved.playing;
+    loadSettings();
     updateLabels();
     Object.keys(SETTING_IDS).forEach(id => { $(id).addEventListener('input', onSetting); $(id).addEventListener('change', onSetting); });
     $('checkNow').onclick = () => checkForUpdates(true);
@@ -1673,7 +1786,8 @@
     renderSetup();
     setInterval(prune, 1500);
     restartUpdater();
-    (async () => { await loadHostedMap(); await loadManifest(); await restoreFolder(); })();
+    startHeartbeat();
+    (async () => { await loadHostedMap(); await loadSiteSync(); await loadManifest(); await restoreFolder(); })();
   }
 })();
 </script>
