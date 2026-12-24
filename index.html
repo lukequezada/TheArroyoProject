@@ -193,12 +193,16 @@
     <label>Base time per photo
       <select id="interval">
         <option value="5">5 seconds</option>
-        <option value="10" selected>10 seconds</option>
+        <option value="10">10 seconds</option>
         <option value="30">30 seconds</option>
         <option value="60">1 minute</option>
+        <option value="180" selected>3 minutes</option>
         <option value="300">5 minutes</option>
+        <option value="600">10 minutes</option>
+        <option value="900">15 minutes</option>
       </select>
     </label>
+    <label title="Type any number of seconds to use instead of the list. Leave empty to use the list.">or <input type="number" id="intervalCustom" min="2" max="86400" step="1" placeholder="seconds" style="width:6.5em"></label>
     <label title="Shuffles the timeline method. Every device shuffles it the same way."><input type="checkbox" id="shuffle"> Shuffle</label>
     <label><input type="checkbox" id="skipNoGps" checked> Skip photos without location</label>
     <label title="Photos with a location that falls outside your map image. Needs the map to be set up."><input type="checkbox" id="skipOff" checked> Skip photos outside the map</label>
@@ -208,7 +212,7 @@
     <div class="settings">
       <div class="grp">
         <h3>Fades between photos</h3>
-        <label class="row"><span>Longest fade</span><span class="ctl"><input type="range" id="fade" min="0" max="12" step="0.5" value="6"><span class="val" id="fadeVal"></span></span></label>
+        <label class="row"><span>Longest fade</span><span class="ctl"><input type="range" id="fade" min="0" max="60" step="1" value="20"><span class="val" id="fadeVal"></span></span></label>
         <label class="row"><span>Effect of the time gap</span><span class="ctl"><input type="range" id="fadeVar" min="0" max="100" step="5" value="100"><span class="val" id="fadeVarVal"></span></span></label>
         <p>Photos taken close together fade quickly and photos taken weeks apart fade slowly. At 0% every fade is the same medium length.</p>
       </div>
@@ -347,7 +351,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261223-2334";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261223-2348";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
@@ -1059,6 +1063,40 @@
       return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
                      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     }
+    /* ---- the daily catch-up at midnight Pacific time ---- */
+    const PAC = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    function pacWall(ms) {            // milliseconds since midnight on the clock in Los Angeles
+      const q = {}; PAC.formatToParts(new Date(ms)).forEach(x => { q[x.type] = +x.value; });
+      return ((q.hour % 24) * 3600 + q.minute * 60 + q.second) * 1000 + (((ms % 1000) + 1000) % 1000);
+    }
+    function pacMidnight(ms) {        // the latest midnight in Los Angeles at or before ms
+      let m = ms;
+      for (let k = 0; k < 4; k++) {
+        let w = pacWall(m); if (w > 43200000) w -= 86400000;
+        if (!w) break;
+        m -= w;
+      }
+      return m;
+    }
+    let siteSync = null;              // the settings the site (the "global" way) has
+    function seqDiffers() {           // does this device use other timing settings than the site?
+      if (!siteSync) return false;
+      return SEQ_IDS.some(id => {
+        const v = siteSync[id] === undefined && id === 'intervalCustom' ? '' : siteSync[id];   // an older sync.json has no seconds box
+        if (v === undefined) return false;
+        return SETTING_IDS[id] === 'check' ? !!v !== $(id).checked : String(v) !== String($(id).value);
+      });
+    }
+    function withSiteSettings(fn) {   // runs fn as if this device had the site's settings, then puts everything back
+      const keep = {};
+      SEQ_IDS.forEach(id => {
+        keep[id] = SETTING_IDS[id] === 'check' ? $(id).checked : $(id).value;
+        const v = siteSync[id] === undefined && id === 'intervalCustom' ? '' : siteSync[id]; if (v === undefined) return;
+        if (SETTING_IDS[id] === 'check') $(id).checked = !!v; else $(id).value = v;
+      });
+      try { return fn(); }
+      finally { SEQ_IDS.forEach(id => { if (SETTING_IDS[id] === 'check') $(id).checked = keep[id]; else $(id).value = keep[id]; }); }
+    }
     const rngFor = str => mulberry32(xmur3(str)());
     const shuffled = (list, rng) => {
       const a = list.slice();
@@ -1145,14 +1183,15 @@
       const target = 0.2 + 1.3 * f;                       // 0.2x for a burst up to 1.5x with no neighbour for a day
       return 1 + (Number($('dwellVar').value) / 100) * (target - 1);
     }
-    function dwellMs(i) { return Math.max(1500, Math.round(Number($('interval').value) * 1000 * dwellFactor(i))); }
+    function baseSec() { const c = Number($('intervalCustom').value); return c > 0 ? Math.min(c, 86400) : Number($('interval').value); }
+    function dwellMs(i) { return Math.max(1500, Math.round(baseSec() * 1000 * dwellFactor(i))); }
     /* Each display (the first horizontal, the first vertical, a second horizontal, ...) has its own endless sequence:
        the enabled ways go one after another, every photo with its own time on screen. Where the sequence is right now
        is worked out from the clock alone, so every device that has the same photos and settings shows the same picture. */
     const phaseOf = (o, rank) => ((o === 'port' ? 0.5 : 0) + (rank * 0.6180339887) % 1) % 1;   // different starting places
     function rankOf(sl) { const o = slotOrient[sl]; return liveSlots().filter(k => slotOrient[k] === o && k < sl).length; }
     function invalidateSeq() { seqVersion++; }
-    function buildSeq(o, rank) {
+    function buildSeqNow(o, rank) {
       const segs = [];
       let total = 0;
       enabledMethods().forEach(m => {
@@ -1162,12 +1201,28 @@
         list.forEach(i => { const d = dwellMs(i); starts.push(total); durs.push(d); total += d; });
         segs.push({ method: m, list, starts, durs, start, end: total });
       });
-      return { segs, total, o, rank, v: seqVersion, offset: phaseOf(o, rank) * total };
+      return { segs, total, o, rank, v: seqVersion, offset: phaseOf(o, rank) * total, shift: 0 };
+    }
+    /* Every day at midnight Pacific a device that uses its own timing is put back on the site's method and photo number,
+       then carries on at its own pace. If the method the site is on is switched off here, it just carries on as it was. */
+    function buildSeq(o, rank, prevShift) {
+      const seq = buildSeqNow(o, rank);
+      seq.day = pacMidnight(nowMs());
+      if (!siteSync || !seq.total || !seqDiffers()) return seq;
+      const g = withSiteSettings(() => { const gs = buildSeqNow(o, rank); return gs.total ? locate(gs, seq.day) : null; });
+      const here = g && seq.segs.find(sg => sg.method === g.seg.method);
+      if (here) {
+        const t0 = here.starts[Math.min(g.pos, here.list.length - 1)];
+        const was = (((seq.day - syncAnchor + seq.offset) % seq.total) + seq.total) % seq.total;
+        seq.shift = (((t0 - was) % seq.total) + seq.total) % seq.total;
+      } else seq.shift = prevShift || 0;
+      seq.offset += seq.shift;
+      return seq;
     }
     function getSeq(sl) {
       const o = slotOrient[sl] || null, rank = rankOf(sl), c = seqs[sl];
-      if (c && c.v === seqVersion && c.o === o && c.rank === rank) return c;
-      return (seqs[sl] = buildSeq(o, rank));
+      if (c && c.v === seqVersion && c.o === o && c.rank === rank && c.day === pacMidnight(nowMs())) return c;
+      return (seqs[sl] = buildSeq(o, rank, c && c.shift));
     }
     function locate(seq, now) {
       if (!seq || !seq.total) return null;
@@ -1182,7 +1237,7 @@
       clearTimeout(tickTimer); tickTimer = null;
       if (!items.length) return;
       const now = nowMs();
-      let nextAt = now + 5000, changed = !!force;
+      let nextAt = Math.min(now + 5000, pacMidnight(pacMidnight(now) + 129600000)), changed = !!force;
       activeSlots().forEach(sl => {
         let i = null, info = null, until = now + 5000;
         const hold = slotHold[sl];
@@ -1701,10 +1756,10 @@
     }
 
     /* ---------- settings that are remembered ---------- */
-    const SETTING_IDS = { interval: 'value', shuffle: 'check', skipNoGps: 'check', skipOff: 'check', fade: 'value', fadeVar: 'value',
+    const SETTING_IDS = { interval: 'value', intervalCustom: 'value', shuffle: 'check', skipNoGps: 'check', skipOff: 'check', fade: 'value', fadeVar: 'value',
       dwellVar: 'value', mTimeline: 'check', mDays: 'check', mSweep: 'check', mPlaces: 'check', mTod: 'check', uiScale: 'value',
       swapArrows: 'check', autoZoom: 'check', cHorz: 'value', cVert: 'value', cMapBg: 'value', cPhotoBg: 'value', updEvery: 'value' };
-    const SEQ_IDS = ['interval', 'dwellVar', 'shuffle', 'skipNoGps', 'skipOff', 'mTimeline', 'mDays', 'mSweep', 'mPlaces', 'mTod'];
+    const SEQ_IDS = ['interval', 'intervalCustom', 'dwellVar', 'shuffle', 'skipNoGps', 'skipOff', 'mTimeline', 'mDays', 'mSweep', 'mPlaces', 'mTod'];
     const COLOR_DEFAULTS = { cHorz: '#c8431f', cVert: '#1a7f77', cMapBg: '#0f1113', cPhotoBg: '#000000' };
     const SETTINGS_KEY = 'pmf.settings.v3';
     function loadSettings() {
@@ -1738,6 +1793,7 @@
         if (SETTING_IDS[id] === 'check') $(id).checked = !!d[id]; else $(id).value = d[id];
       });
       syncAnchor = Number(d.anchor) || DEFAULT_ANCHOR;
+      siteSync = d;
       updateLabels(); saveSettings(); pushUi(); pushLook();
       $('syncNote').textContent = 'Using sync.json from this site.';
       return true;
