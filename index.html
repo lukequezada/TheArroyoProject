@@ -240,6 +240,7 @@
         <label class="row"><span>Size of labels and pins</span><span class="ctl"><input type="range" id="uiScale" min="50" max="300" step="5" value="175"><span class="val" id="uiScaleVal"></span></span></label>
         <label class="chk"><input type="checkbox" id="swapArrows"> Swap the arrows</label>
         <label class="chk"><input type="checkbox" id="autoZoom"> Zoom the map to the current location and past dots</label>
+        <label class="chk"><input type="checkbox" id="zoomOut"> Let it zoom out to the whole map to keep every dot on screen (otherwise the map always fills the screen)</label>
         <p>The arrow on each label points to the display it describes: left for the horizontal display and right for the vertical one.</p>
       </div>
       <div class="grp">
@@ -356,7 +357,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261224-1213";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261224-1329";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
@@ -537,7 +538,7 @@
   else if (mode === 'map') {
     displayCommon();
     const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap');
-    let pins = [], calibrated = false, lastShow = null, ui = { scale: 1.75, swap: false, zoom: false, bg: '#0f1113' };
+    let pins = [], calibrated = false, lastShow = null, ui = { scale: 1.75, swap: false, zoom: false, zoomOut: false, bg: '#0f1113' };
     const holders = {};   // photo display number -> { el, placed, trail: [photo index], last, color }
     const METHOD_TEXT = {
       timeline: ['Timeline', 'every photo, oldest first'], days: ['Days', 'one photo from every day'],
@@ -556,24 +557,52 @@
     applyUi(1);
     window.addEventListener('resize', () => { applyUi(lastZ); fitZoom(); });
 
-    /* Automatic zoom: scale the map so the current pins and every dot on it fill the screen. */
+    /* Automatic zoom. The map always fills the screen. It zooms in on the current photos and the dots, as far as the free part of
+       the screen allows (the part above the labels), and zooms out as more dots are added. The current photo is always kept
+       on the screen and clear of the labels, even if that means leaving some old dots off the edge. */
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     function fitZoom() {
       let z = 1, tx = 0, ty = 0;
       if (ui.zoom && !stage.classList.contains('hidden') && stage.offsetWidth) {
-        const pts = [];
+        const SW = stage.offsetWidth, SH = stage.offsetHeight, VW = window.innerWidth, VH = window.innerHeight;
+        const S = ui.scale * fit();                              // size of pins and labels on the screen
+        const cur = [], all = [];
         Object.keys(holders).forEach(k => {
-          holders[k].trail.forEach(i => { const p = pins[i]; if (p && p.on) pts.push(p); });
-          const c = pins[holders[k].last]; if (c && c.on) pts.push(c);
+          holders[k].trail.forEach(i => { const p = pins[i]; if (p && p.on) all.push(p); });
+          const c = pins[holders[k].last]; if (c && c.on) { cur.push(c); all.push(c); }
         });
-        if (pts.length) {
-          const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-          const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys) - 0.03, y1 = Math.max(...ys);
-          const SW = stage.offsetWidth, SH = stage.offsetHeight, VW = window.innerWidth, VH = window.innerHeight;
-          const bw = Math.max(x1 - x0, 0.12), bh = Math.max(y1 - y0, 0.12), PAD = 1.5;
-          z = Math.min(6, Math.max(1, Math.min(VW / (bw * SW * PAD), VH / (bh * SH * PAD))));
-          tx = -z * ((x0 + x1) / 2 * SW - SW / 2); ty = -z * ((y0 + y1) / 2 * SH - SH / 2);
-          const mx = Math.max(0, (z * SW - VW) / 2), my = Math.max(0, (z * SH - VH) / 2);   // never show past the map's edge
-          tx = Math.max(-mx, Math.min(mx, tx)); ty = Math.max(-my, Math.min(my, ty));
+        if (all.length) {
+          const tops = Array.from(cap.children).map(n => n.getBoundingClientRect().top).filter(t => t > 0);
+          const free = tops.length ? Math.min(...tops) : VH;     // where the labels start
+          const pad = 14 * S, pinH = 72 * S, halfW = 30 * S;     // a pin reaches above its point and a thumbnail is wide
+          const Rl = pad + halfW, Rr = VW - pad - halfW, Rt = pad + pinH, Rb = Math.max(Rt + 40, free - pad);
+          const xs = all.map(p => p.x * SW), ys = all.map(p => p.y * SH);
+          const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+          const cover = Math.max(VW / SW, VH / SH);              // the map just fills the screen
+          const zmax = Math.max(cover * 1.6, Math.min(cover * 2.5, 1.5 * img.naturalHeight / SH));   // as close as the picture stays sharp
+          const zmin = ui.zoomOut ? 1 : cover;                   // 1 shows the whole map, with empty bands if it is the wrong shape
+          const fx = x1 > x0 ? (Rr - Rl) / (x1 - x0) : Infinity, fy = y1 > y0 ? (Rb - Rt) / (y1 - y0) : Infinity;
+          const want = Math.min(fx, fy);
+          z = clamp(want, zmin, zmax);
+          // put the middle of what we show in the middle of the free area. When the dots no longer all fit, follow the current photos instead
+          let c0x = x0, c1x = x1, c0y = y0, c1y = y1;
+          if (want < zmin && cur.length) {
+            const cx = cur.map(p => p.x * SW), cy = cur.map(p => p.y * SH);
+            c0x = Math.min(...cx); c1x = Math.max(...cx); c0y = Math.min(...cy); c1y = Math.max(...cy);
+          }
+          tx = (Rl + Rr) / 2 - (VW / 2 + z * ((c0x + c1x) / 2 - SW / 2));
+          ty = (Rt + Rb) / 2 - (VH / 2 + z * ((c0y + c1y) / 2 - SH / 2));
+          // do not show beyond the edge of the map...
+          const mx = Math.max(0, (z * SW - VW) / 2), my = Math.max(0, (z * SH - VH) / 2);
+          tx = clamp(tx, -mx, mx); ty = clamp(ty, -my, my);
+          // ...but the current photos win: keep each of them on the screen and above the labels
+          let lx = -Infinity, hx = Infinity, ly = -Infinity, hy = Infinity;
+          cur.forEach(p => {
+            const bx = VW / 2 + z * (p.x * SW - SW / 2), by = VH / 2 + z * (p.y * SH - SH / 2);
+            lx = Math.max(lx, Rl - bx); hx = Math.min(hx, Rr - bx); ly = Math.max(ly, Rt - by); hy = Math.min(hy, Rb - by);
+          });
+          tx = lx <= hx ? clamp(tx, lx, hx) : (lx + hx) / 2;
+          ty = ly <= hy ? clamp(ty, ly, hy) : (ly + hy) / 2;
         }
       }
       stage.style.transform = 'translate(' + tx.toFixed(1) + 'px, ' + ty.toFixed(1) + 'px) scale(' + z.toFixed(3) + ')';
@@ -691,7 +720,7 @@
       } else if (m.type === 'pins') {
         pins = m.pins; calibrated = m.calibrated; redrawTrails(); fitZoom();
       } else if (m.type === 'ui') {
-        ui = { scale: Number(m.scale) || 1.75, swap: !!m.swap, zoom: !!m.zoom, bg: m.bg || '#0f1113' };
+        ui = { scale: Number(m.scale) || 1.75, swap: !!m.swap, zoom: !!m.zoom, zoomOut: !!m.zoomOut, bg: m.bg || '#0f1113' };
         if (lastShow) showEntries(lastShow); else fitZoom();
       } else if (m.type === 'show') {
         showEntries(m);
@@ -846,7 +875,7 @@
       });
       pushMapShow();
     }
-    function pushUi() { post('map', { type: 'ui', scale: Number($('uiScale').value) / 100, swap: $('swapArrows').checked, zoom: $('autoZoom').checked, bg: $('cMapBg').value }); }
+    function pushUi() { post('map', { type: 'ui', scale: Number($('uiScale').value) / 100, swap: $('swapArrows').checked, zoom: $('autoZoom').checked, zoomOut: $('zoomOut').checked, bg: $('cMapBg').value }); }
     function pushMapImage() { post('map', S.img ? { type: 'mapimage', url: S.img.url } : { type: 'nomap' }); }
     function pushPins() {
       post('map', { type: 'pins', pins: items.map(i => i.pin || null), calibrated: !!projector });
@@ -1834,7 +1863,7 @@
     /* ---------- settings that are remembered ---------- */
     const SETTING_IDS = { interval: 'value', intervalCustom: 'value', shuffle: 'check', skipNoGps: 'check', skipOff: 'check', fade: 'value', fadeVar: 'value',
       dwellVar: 'value', mTimeline: 'check', mDays: 'check', mSweep: 'check', mPlaces: 'check', mTod: 'check', uiScale: 'value',
-      swapArrows: 'check', autoZoom: 'check', cHorz: 'value', cVert: 'value', cMapBg: 'value', cPhotoBg: 'value', updEvery: 'value' };
+      swapArrows: 'check', autoZoom: 'check', zoomOut: 'check', cHorz: 'value', cVert: 'value', cMapBg: 'value', cPhotoBg: 'value', updEvery: 'value' };
     const SEQ_IDS = ['interval', 'intervalCustom', 'dwellVar', 'shuffle', 'skipNoGps', 'skipOff', 'mTimeline', 'mDays', 'mSweep', 'mPlaces', 'mTod'];
     const COLOR_DEFAULTS = { cHorz: '#c8431f', cVert: '#1a7f77', cMapBg: '#0f1113', cPhotoBg: '#000000' };
     const SETTINGS_KEY = 'pmf.settings.v3';
@@ -1915,7 +1944,7 @@
     function onSetting(e) {
       const id = e.target.id;
       updateLabels(); saveSettings(); noteOverride(id);
-      if (['uiScale', 'swapArrows', 'autoZoom', 'cMapBg'].includes(id)) pushUi();
+      if (['uiScale', 'swapArrows', 'autoZoom', 'zoomOut', 'cMapBg'].includes(id)) pushUi();
       if (['cHorz', 'cVert', 'cPhotoBg'].includes(id)) { pushLook(); highlight(); pushMapShow(); }
       if (id === 'updEvery') restartUpdater();
       else if (SEQ_IDS.includes(id) && items.length) settle();
