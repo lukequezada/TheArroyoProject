@@ -132,22 +132,23 @@
   #dots .mk.dot { width: calc(10px * var(--pu, var(--u))); height: calc(10px * var(--pu, var(--u)));
     border: calc(1.5px * var(--pu, var(--u))) solid rgba(255,255,255,.9); box-shadow: 0 0 calc(3px * var(--pu, var(--u))) rgba(0,0,0,.5);
     transition: width 1.4s ease-in-out, height 1.4s ease-in-out; }
-  .pnl .meth { font-size: .87em; opacity: .93; margin-bottom: .15em; }
+  .pnl .meth { font-size: .87em; opacity: .93; margin-bottom: .6em; }
   .pnl .meth b { letter-spacing: .02em; }
-  #mapcap { position: fixed; left: calc(16px * var(--u)); right: calc(16px * var(--u)); bottom: calc(16px * var(--u));
+  #mapcap, #mapcapTop { position: fixed; left: calc(16px * var(--u)); right: calc(16px * var(--u));
     display: flex; flex-wrap: wrap; gap: .7em 1em; justify-content: center; pointer-events: none;
     font-size: calc(15px * var(--u)); }
-  #mapcap:empty { display: none; }
+  #mapcap { bottom: calc(16px * var(--u)); }                       /* the horizontal display's panel */
+  #mapcapTop { top: calc(16px * var(--u)); }                       /* the vertical display's panel */
+  #mapcap:empty, #mapcapTop:empty { display: none; }
   .pnl { background: var(--c, #2a2e33); color: #fff; padding: .65em 1em; border-radius: .65em; line-height: 1.35;
     box-shadow: 0 .15em .65em rgba(0,0,0,.35); }
   .pnl.plain { background: rgba(21,23,26,.88); white-space: nowrap; }
   .pnl.info { display: flex; align-items: center; gap: .8em; min-width: 14em; max-width: min(24em, 100%); }
   .pnl .body { flex: 1; min-width: 0; }
-  .pnl .arrow { flex: none; width: 1.7em; height: 1.7em; }
-  .pnl .when { display: flex; flex-wrap: wrap; gap: .1em .9em; align-items: baseline; }
+  .pnl .arrow { flex: none; width: .85em; height: .85em; }
+  .pnl .when { display: flex; flex-wrap: wrap; gap: .1em .9em; align-items: baseline; margin-bottom: .6em; }
   .pnl .t { font-weight: 600; font-variant-numeric: tabular-nums; }
   .pnl .where { font-size: .93em; font-variant-numeric: tabular-nums; }
-  .pnl .file { font-size: .87em; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thumb .badge { position: absolute; left: 8px; top: 8px; width: 16px; height: 16px; border-radius: 50%;
     border: 2px solid #fff; }
   #photo .sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 10px; vertical-align: -1px; }
@@ -351,13 +352,14 @@
     <img id="mapImg" alt="Map">
     <div id="dots"></div>
   </div>
+  <div id="mapcapTop"></div>
   <div id="mapcap"><div class="pnl plain">Waiting for the control window…</div></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script>
 (function () {
-  const BUILD = "20261224-1329";     // changes with every new version of this file; open pages use it to notice updates
+  const BUILD = "20261224-1359";     // changes with every new version of this file; open pages use it to notice updates
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'controller';
   const framed = params.get('framed') === '1';
@@ -537,7 +539,7 @@
   /* ===================== MAP DISPLAY ===================== */
   else if (mode === 'map') {
     displayCommon();
-    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap');
+    const stage = $('stage'), img = $('mapImg'), dotsEl = $('dots'), cap = $('mapcap'), capTop = $('mapcapTop');
     let pins = [], calibrated = false, lastShow = null, ui = { scale: 1.75, swap: false, zoom: false, zoomOut: false, bg: '#0f1113' };
     const holders = {};   // photo display number -> { el, placed, trail: [photo index], last, color }
     const METHOD_TEXT = {
@@ -573,20 +575,27 @@
         });
         if (all.length) {
           const tops = Array.from(cap.children).map(n => n.getBoundingClientRect().top).filter(t => t > 0);
-          const free = tops.length ? Math.min(...tops) : VH;     // where the labels start
+          const free = tops.length ? Math.min(...tops) : VH;     // where the labels at the bottom start
+          const ends = Array.from(capTop.children).map(n => n.getBoundingClientRect().bottom);
+          const freeTop = ends.length ? Math.max(...ends) : 0;   // where the labels at the top end
           const pad = 14 * S, pinH = 72 * S, halfW = 30 * S;     // a pin reaches above its point and a thumbnail is wide
-          const Rl = pad + halfW, Rr = VW - pad - halfW, Rt = pad + pinH, Rb = Math.max(Rt + 40, free - pad);
+          const Rl = pad + halfW, Rr = VW - pad - halfW, Rt = freeTop + pad + pinH, Rb = Math.max(Rt + 40, free - pad);
           const xs = all.map(p => p.x * SW), ys = all.map(p => p.y * SH);
           const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
           const cover = Math.max(VW / SW, VH / SH);              // the map just fills the screen
           const zmax = Math.max(cover * 1.6, Math.min(cover * 2.5, 1.5 * img.naturalHeight / SH));   // as close as the picture stays sharp
-          const zmin = ui.zoomOut ? 1 : cover;                   // 1 shows the whole map, with empty bands if it is the wrong shape
           const fx = x1 > x0 ? (Rr - Rl) / (x1 - x0) : Infinity, fy = y1 > y0 ? (Rb - Rt) / (y1 - y0) : Infinity;
-          const want = Math.min(fx, fy);
+          const want = Math.min(fx, fy);                         // the zoom at which every dot fits
+          // the least zoom: the map fills the screen. If the current photos of two displays are too far apart for that, zoom out
+          // just enough to keep both of them in view (1 shows the whole map, with empty bands if it is the wrong shape)
+          const cx0 = Math.min(...cur.map(p => p.x * SW)), cx1 = Math.max(...cur.map(p => p.x * SW));
+          const cy0 = Math.min(...cur.map(p => p.y * SH)), cy1 = Math.max(...cur.map(p => p.y * SH));
+          const needCur = Math.min(cx1 > cx0 ? (Rr - Rl) / (cx1 - cx0) : Infinity, cy1 > cy0 ? (Rb - Rt) / (cy1 - cy0) : Infinity);
+          const zmin = ui.zoomOut ? 1 : Math.max(1, Math.min(cover, needCur));
           z = clamp(want, zmin, zmax);
           // put the middle of what we show in the middle of the free area. When the dots no longer all fit, follow the current photos instead
           let c0x = x0, c1x = x1, c0y = y0, c1y = y1;
-          if (want < zmin && cur.length) {
+          if (want < z - 1e-6 && cur.length) {
             const cx = cur.map(p => p.x * SW), cy = cur.map(p => p.y * SH);
             c0x = Math.min(...cx); c1x = Math.max(...cx); c0y = Math.min(...cy); c1y = Math.max(...cy);
           }
@@ -626,7 +635,7 @@
     function line(tag, cls, text) {
       const e = document.createElement(tag); e.className = cls; e.textContent = text; return e;
     }
-    function message(text) { cap.textContent = ''; cap.appendChild(panel('plain', text)); }
+    function message(text) { capTop.textContent = ''; cap.textContent = ''; cap.appendChild(panel('plain', text)); }
     function arrow(dir) {
       const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
       svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'arrow'); svg.setAttribute('aria-hidden', 'true');
@@ -653,7 +662,7 @@
     function showEntries(m) {
       lastShow = m;
       stage.classList.toggle('multi', !!m.multi);
-      cap.textContent = '';
+      cap.textContent = ''; capTop.textContent = '';
       const keep = new Set();
       let trailChanged = false;
       m.entries.forEach(en => {
@@ -694,12 +703,12 @@
         meth.className = 'meth';
         meth.append(line('b', '', mt ? mt[0] : 'Preview'),
                     document.createTextNode(' \u00B7 ' + (mt ? mt[1] + (en.total ? ' \u00B7 ' + en.pos + ' of ' + en.total : '') : 'a photo you picked')));
-        body.append(meth, when, line('div', 'where', where), line('div', 'file', en.name));
+        body.append(meth, when, line('div', 'where', where));
         if (en.orient) {          // the arrow points to the screen this label describes
           const dir = ((en.orient === 'port') !== ui.swap) ? 'right' : 'left';
           if (dir === 'left') card.append(arrow('left'), body); else card.append(body, arrow('right'));
         } else card.append(body);
-        cap.appendChild(card);
+        (en.orient === 'port' ? capTop : cap).appendChild(card);       // vertical display at the top, the rest at the bottom
       });
       Object.keys(holders).forEach(k => { if (!keep.has(k)) { holders[k].el.remove(); delete holders[k]; trailChanged = true; } });
       if (trailChanged) redrawTrails();
@@ -713,7 +722,7 @@
           stage.classList.remove('hidden'); fitZoom();
         };
         img.src = m.url;
-        cap.textContent = '';
+        cap.textContent = ''; capTop.textContent = '';
       } else if (m.type === 'nomap') {
         stage.classList.add('hidden');
         message('No map image yet. Use \u201CSet up map\u201D in the control window.');
